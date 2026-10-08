@@ -64,7 +64,8 @@ def normalize_json(raw, ref):
     row.update({label: number(raw.get(key)) for key, label in NUMBERS.items()})
     row.update({label: flag(raw.get(key)) for key, label in FLAGS.items()})
     from .facts import ANALYSIS_FIELDS
-    row['evidence'] = {key: raw.get(key) for key in ANALYSIS_FIELDS if key in raw}
+    from .reconstruction import RECONSTRUCTION_FIELDS
+    row['evidence'] = {key: raw.get(key) for key in ANALYSIS_FIELDS + RECONSTRUCTION_FIELDS if key in raw}
     return row
 
 
