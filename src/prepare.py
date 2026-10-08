@@ -63,7 +63,50 @@ def normalize_json(raw, ref):
     }
     row.update({label: number(raw.get(key)) for key, label in NUMBERS.items()})
     row.update({label: flag(raw.get(key)) for key, label in FLAGS.items()})
+    from .facts import ANALYSIS_FIELDS
+    row['evidence'] = {key: raw.get(key) for key in ANALYSIS_FIELDS if key in raw}
     return row
+
+
+def load_csv(path):
+    """Load original semicolon exports and the JSONSEQ converter's CSVs."""
+    from .facts import canonical
+    dataset = {'id': path.stem + '-csv', 'format': 'CSV', 'sources': [path.name], 'rows': [], 'path': path}
+    invalid = 0
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        sample = stream.read(65536)
+        stream.seek(0)
+        try:
+            delimiter = csv.Sniffer().sniff(sample, delimiters=',;\t').delimiter
+        except csv.Error:
+            delimiter = ';' if sample.splitlines() and ';' in sample.splitlines()[0] else ','
+        reader = csv.DictReader(stream, delimiter=delimiter)
+        if not reader.fieldnames or not {'timestamp', 'date'} & set(reader.fieldnames):
+            raise ValueError('CSV должен содержать timestamp или date')
+        for index, raw in enumerate(reader, 2):
+            try:
+                data = canonical(raw)
+                value = raw.get('timestamp') or raw.get('date')
+                try:
+                    dt = datetime.fromisoformat(value)
+                except ValueError:
+                    dt = datetime.strptime(value, '%m/%d/%Y %H:%M:%S')
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=MOSCOW)
+                data['timestamp'] = dt.isoformat()
+                data['loco_number'] = raw.get('loco_number') or 'trm' + (raw.get('loco') or 'unknown')
+                if not raw.get('event_type'):
+                    active = any(flag(raw.get(k)) for k in ('dangObjRealAct', 'trafLightRealAct', 'speedLimitRealAct'))
+                    data['event_type'] = 'Brake' if active else 'Track'
+                row = normalize_json(data, {'file': path.name, 'record': index})
+                row['raw'] = raw
+                dataset['rows'].append(row)
+            except (ValueError, KeyError, TypeError):
+                invalid += 1
+    dataset['rows'].sort(key=lambda r: r['t'])
+    for index, row in enumerate(dataset['rows']):
+        row['id'] = index
+    return dataset, invalid
 
 
 def json_records(path):
@@ -147,28 +190,15 @@ def load_project(root):
 
     datasets.extend(json_groups.values())
 
-    for path in sorted((root / "data/raw").glob("*.csv")):
-        dataset = {"id": path.stem + "-csv", "format": "CSV", "sources": [path.name], "rows": [], "path": path}
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            for index, raw in enumerate(csv.DictReader(stream, delimiter=";"), 2):
-                try:
-                    # Source uses MM/DD/YYYY: 10/01/2026 agrees with Oct 1 ISO logs.
-                    t = datetime.strptime(raw["date"], "%m/%d/%Y %H:%M:%S").replace(tzinfo=MOSCOW).timestamp() * 1000
-                    active = any(flag(raw.get(k)) for k in ("dangObjRealAct", "trafLightRealAct", "speedLimitRealAct"))
-                    row = {"t": t, "event": "Brake" if active else "Track", "loco": "trm" + raw["loco"], "route": raw.get("route"), "speed": number(raw.get("speed")), "goalSpeed": None, "sensor1": None, "sensor2": None,
-                           "system": number(raw.get("accelAssistant")), "driver": number(raw.get("accelDriver")), "warn": None, "voltage": None,
-                           "position": number(raw.get("pathPos")), "mode": None, "controller": raw.get("controller"), "object": None,
-                           "adas": flag(raw.get("adas")), "skid": None, "components": {"Локализация": flag(raw.get("locConverged"))}, "subsystems": {},
-                           "ref": {"file": path.name, "record": index}, "raw": raw}
-                    row.update({label: flag(raw.get(key)) for key, label in {"brakeMech": "mechanical", "brakeRail": "rail", "brakeCrash": "crash", "brakeEmergency": "emergency"}.items()})
-                    for prefix, label in {"dangObj": "Препятствия", "trafLight": "Светофор", "speedLimit": "Ограничитель скорости"}.items():
-                        row["subsystems"][label] = {"status": "ProperlyWork" if flag(raw.get(prefix + "Work")) else "Unavailable", "state": None,
-                                                    "act": "Brake" if flag(raw.get(prefix + "RealAct")) else "Active" if flag(raw.get(prefix + "Act")) else "No"}
-                    dataset["rows"].append(row)
-                except (ValueError, KeyError):
-                    diagnostics.append(f"{path.name}: строка {index} пропущена")
-        if dataset["rows"]:
-            datasets.append(dataset)
+    for path in sorted((root / 'data/raw').glob('*.csv')):
+        try:
+            dataset, invalid = load_csv(path)
+            if invalid:
+                diagnostics.append(f'{path.name}: некорректных строк — {invalid}')
+            if dataset['rows']:
+                datasets.append(dataset)
+        except (ValueError, UnicodeError) as error:
+            diagnostics.append(f'{path.name}: {error}')
     for dataset in datasets:
         dataset["rows"].sort(key=lambda row: row["t"])
         for index, row in enumerate(dataset["rows"]):

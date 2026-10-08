@@ -55,14 +55,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(overview["gaps"][0]["seconds"], 15)
         self.assertEqual(self.dashboard.overview({**self.params, "types": [""]})["episodes"], [])
 
-    def test_pending_ai_export_is_empty_and_traceable(self):
+    def test_rule_export_is_validated_and_traceable(self):
         body, _, _ = self.dashboard.export({**self.params, "types": ["Brake"], "format": ["json"]})
         payload = json.loads(body)
         self.assertTrue(payload["ai_enabled"])
         self.assertEqual(len(payload["items"]), 1)
         item = payload["items"][0]
-        self.assertEqual(item["status"], "pending")
-        self.assertEqual(item["ai_summary"], "")
+        self.assertEqual(item["status"], "rules_ready")
+        self.assertTrue(item["ai_summary"])
+        self.assertEqual(item["analysis_mode"], "template")
         self.assertEqual(item["source_file"], "a.jsonseq")
         self.assertTrue(item["start"].endswith("+03:00"))
         body, _, _ = self.dashboard.export({**self.params, "types": [""]})
@@ -97,7 +98,8 @@ class DashboardTests(unittest.TestCase):
         import time
         episode = next(e for e in self.dashboard.datasets[self.trip]['episodes'] if e['type'] == 'Brake')
         row_id = episode['firstRecord']
-        report = {'summary': '15:58:44: зарегистрировано торможение.', 'observations': [{'source_row_id': row_id, 'text': 'Команда −13'}], 'limitations': []}
+        from src.facts import RULES_VERSION
+        report = {'rules_version': RULES_VERSION, 'summary': '15:58:44: зарегистрировано торможение.', 'observations': [{'source_row_id': row_id, 'text': 'Команда −13'}], 'limitations': []}
         with patch('src.ai_jobs.analyze_csv', return_value=report):
             self.dashboard.ai_start({'trip': self.trip, 'episode': episode['id']})
             for _ in range(100):

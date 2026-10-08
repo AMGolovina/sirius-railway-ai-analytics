@@ -6,12 +6,12 @@
   "top_p": 0.8,
   "top_k": 20,
   "min_p": 0.0,
-  "num_ctx": 8192,
+  "num_ctx": 16384,
   "num_predict": 1600,
   "seed": 42,
   "timeout_seconds": 180,
-  "context_before_seconds": 15,
-  "context_after_seconds": 20,
-  "max_csv_rows": 80,
-  "max_csv_chars": 12000
+  "context_before_seconds": 30,
+  "context_after_seconds": 30,
+  "max_fact_chars": 6000,
+  "max_validation_attempts": 3
 }

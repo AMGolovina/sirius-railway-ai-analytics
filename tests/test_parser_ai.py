@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.ai import AIError, analyze_csv, compact_csv, generation_settings, load_config
+from src.ai import AIError, analyze_csv, facts_from_csv, generation_settings, load_config
 from src.parser import convert_to_csv, write_records_csv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,35 +54,47 @@ class AnalystTests(unittest.TestCase):
                     'source_file': 'log.jsonseq', 'source_record': i + 1} for i in range(200)]
         write_records_csv(records, self.path)
 
-    def test_csv_budget_keeps_extrema_and_brake_confirmation(self):
-        text, evidence, metadata = compact_csv(self.path, self.config, self.episode)
-        self.assertLessEqual(len(text), self.config['max_csv_chars'])
-        self.assertLessEqual(len(evidence), self.config['max_csv_rows'])
-        self.assertTrue(metadata['sampled'])
-        self.assertTrue({0, 199, 97, 91, 22}.issubset(evidence))
-        self.assertEqual(len(list(csv.DictReader(io.StringIO(text)))), metadata['sent_rows'])
-
-    def test_real_csv_sent_to_ollama_and_references_validated(self):
-        content = {'summary': '15:58:00: наблюдается событие Brake.', 'observations': [{'source_row_id': 0, 'text': 'Зарегистрировано Brake.'}], 'limitations': []}
+    def test_all_csv_rows_become_facts_and_valid_model_report(self):
+        from src.writer_template import write
+        _, facts = facts_from_csv(self.path, self.episode)
+        content = write(facts)
         with patch('src.ai.request_json', return_value={'message': {'content': json.dumps(content)}, 'done_reason': 'stop'}) as request:
             report = analyze_csv(self.path, self.episode, self.config)
         payload = request.call_args.args[1]
         self.assertEqual(payload['model'], 'qwen3:4b')
         self.assertFalse(payload['think'])
-        self.assertIn('<telemetry_csv>', payload['messages'][1]['content'])
-        self.assertIn('source_row_id,timestamp,event_type', payload['messages'][1]['content'])
-        self.assertNotIn('"events":', payload['messages'][1]['content'])
-        self.assertEqual(report['observations'][0]['source_file'], 'log.jsonseq')
-        self.assertTrue(report['limitations'])
+        self.assertIn('Факты из CSV', payload['messages'][1]['content'])
+        self.assertEqual(report['coverage']['processed_rows'], 200)
+        self.assertFalse(report['sampling']['sampled'])
+        self.assertEqual(report['mode'], 'model')
+        self.assertTrue(report['validation']['ok'])
 
-    def test_hallucinated_reference_and_truncated_output_are_rejected(self):
-        content = {'summary': 'Наблюдение', 'observations': [{'source_row_id': 999999, 'text': 'Несуществующая запись'}], 'limitations': []}
-        with patch('src.ai.request_json', return_value={'message': {'content': json.dumps(content)}}):
-            with self.assertRaises(AIError):
-                analyze_csv(self.path, self.episode, self.config)
-        with patch('src.ai.request_json', return_value={'done_reason': 'length'}):
-            with self.assertRaises(AIError):
-                analyze_csv(self.path, self.episode, self.config)
+    def test_hallucinated_reference_and_truncated_output_use_valid_fallback(self):
+        from src.writer_template import write
+        _, facts = facts_from_csv(self.path, self.episode)
+        content = write(facts)
+        content['statements'][0]['facts'] = ['F999999']
+        for response in [{'message': {'content': json.dumps(content)}}, {'done_reason': 'length'}]:
+            with patch('src.ai.request_json', return_value=response) as request:
+                report = analyze_csv(self.path, self.episode, self.config)
+            self.assertEqual(report['mode'], 'template')
+            self.assertTrue(report['validation']['ok'])
+            self.assertNotIn('F999999', json.dumps(report))
+            self.assertEqual(request.call_count, 3)
+
+    def test_all_fact_pages_are_sent_without_loss(self):
+        from src.writer_template import write
+        _, facts = facts_from_csv(self.path, self.episode)
+        seen = set()
+        def respond(url, payload, timeout):
+            scope = json.loads(payload['messages'][1]['content'].split('):\n', 1)[1].split('\n/no_think')[0])
+            seen.update(f['id'] for f in scope['facts'])
+            return {'message': {'content': json.dumps(write(scope))}, 'done_reason': 'stop'}
+        with patch('src.ai.request_json', side_effect=respond):
+            report = analyze_csv(self.path, self.episode, {**self.config, 'max_fact_chars': 1})
+        self.assertEqual(seen, {f['id'] for f in facts['facts']})
+        self.assertGreater(len(report['parts']), 1)
+        self.assertEqual(report['mode'], 'model')
 
     def test_settings_have_numeric_limits(self):
         for settings in [{'temperature': float('nan')}, {'num_predict': 9000}, {'top_k': 2.5}, {'base_url': 'https://example.com'}, {'temperature': True}]:

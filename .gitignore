@@ -4,3 +4,4 @@ __pycache__/
 *.jsonseq
 data/processed/ai_inputs/
 data/processed/ai_reports/
+data/raw/upload-*.csv
