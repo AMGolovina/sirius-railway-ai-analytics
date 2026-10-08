@@ -17,8 +17,7 @@ NUMBERS = {
     "speed": "speed", "goal_speed": "goalSpeed", "m_speed_mode": "system",
     "m_speed_mode_driver_fb": "driver", "m_warn_level": "warn",
     "m_mains_voltage": "voltage", "path_pos": "position",
-    "m_speeds_values_1": "sensor1", "m_speeds_values_2": "sensor2", "m_speeds_values_3": "sensor3",
-    "latitude": "lat", "longitude": "lon",
+    "m_speeds_values_1": "sensor1", "m_speeds_values_2": "sensor2",
 }
 FLAGS = {
     "is_mechanical_brake_fb": "mechanical", "is_rail_brake_fb": "rail",
@@ -65,7 +64,8 @@ def normalize_json(raw, ref):
     row.update({label: number(raw.get(key)) for key, label in NUMBERS.items()})
     row.update({label: flag(raw.get(key)) for key, label in FLAGS.items()})
     from .facts import ANALYSIS_FIELDS
-    row['evidence'] = {key: raw.get(key) for key in ANALYSIS_FIELDS if key in raw}
+    from .reconstruction import RECONSTRUCTION_FIELDS
+    row['evidence'] = {key: raw.get(key) for key in ANALYSIS_FIELDS + RECONSTRUCTION_FIELDS if key in raw}
     return row
 
 
