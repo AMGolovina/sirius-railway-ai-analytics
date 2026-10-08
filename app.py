@@ -191,7 +191,13 @@ class Dashboard:
         d, episode = self.ai_episode(params)
         lo = bisect.bisect_left(d['times'], episode['start'])
         hi = bisect.bisect_right(d['times'], episode['end']) if episode.get('include_end', True) else bisect.bisect_left(d['times'], episode['end'])
-        return build_reconstruction(d['rows'][lo:hi], episode)
+        result = build_reconstruction(d['rows'][lo:hi], episode)
+        report = self.ai_result(params).get('report', {})
+        result['moments'] = [{'t': item['time_ms'], 'label': item['text'], 'facts': item.get('facts', [])}
+                             for item in report.get('observations', []) if episode['start'] <= item['time_ms'] and (item['time_ms'] <= episode['end'] if episode.get('include_end', True) else item['time_ms'] < episode['end'])]
+        if not result['moments']:
+            result['moments'] = result['events']
+        return result
 
     def ai_input(self, params):
         d, episode = self.ai_episode(params)
@@ -283,7 +289,7 @@ def make_handler(dashboard):
                 if parsed.path == "/api/export":
                     body, content_type, name = dashboard.export(params)
                     return self.send_body(body, content_type, attachment=name)
-                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/reconstruction.js": "reconstruction.js"}
+                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/reconstruction.js": "reconstruction.js", "/reconstruction.css": "reconstruction.css"}
                 if parsed.path in files:
                     path = ROOT / "static" / files[parsed.path]
                     return self.send_body(path.read_bytes(), (mimetypes.guess_type(path.name)[0] or "text/plain") + "; charset=utf-8")

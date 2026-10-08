@@ -1,115 +1,183 @@
 'use strict';
 
-// Browser counterpart of src/reconstruction.py; adapted from the supplied
-// PyQt replayer. Playback uses elapsed journal time, never row index / 8.
+// recon2d.py port: moving camera, arc-length rails, sensor progression,
+// chronology, telemetry and timeline. Source observations stay unchanged.
 window.Reconstruction = (() => {
-    const el = id => document.getElementById(id);
-    const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const clock = t => new Date(t+10800000).toISOString().slice(11,23);
-    const numeric = (n, digits=1) => n == null ? 'нет данных' : Number(n).toLocaleString('ru-RU',{maximumFractionDigits:digits});
-    const flag = v => v == null ? 'нет данных' : v ? 'вкл' : 'выкл';
-    let data=null, cursor=0, playing=false, animation=null, lastTick=0, request=0, sourceCallback=null;
-    function currentIndex(){
-        let lo=0,hi=data.frames.length;
-        while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=cursor)lo=mid+1;else hi=mid;}
-        return lo-1;
+    const el=id=>document.getElementById(id);
+    const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const clock=t=>new Date(t+10800000).toISOString().slice(11,23);
+    const number=(v,d=1)=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:d});
+    const lerp=(a,b,k)=>a+(b-a)*k;
+    const palette={rail:'#5c6370',sleeper:'#c6c5bc',system:'#6056bd',driver:'#d08a2e',moving:'#2b93a6',crit:'#c8504b',ink:'#263044'};
+    let data=null,cursor=0,playing=false,animation=null,lastTick=0,request=0,sourceCallback=null,options={},tween=null,scale=6,head=null,lastFrame=-2;
+    function index(t=cursor){let lo=0,hi=data.frames.length;while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=t)lo=mid+1;else hi=mid;}return lo-1;}
+    const current=()=>data&&index()>=0?data.frames[index()]:null;
+    function stop(){playing=false;tween=null;if(animation)cancelAnimationFrame(animation);animation=null;el('reconstructionPlay').textContent='▶ Старт';}
+    function seek(target,smooth=false){
+        if(!data)return;stop();target=Math.max(data.episode.start,Math.min(Number(target),data.episode.end));
+        if(smooth&&target!==cursor){tween={from:cursor,to:target,start:performance.now(),duration:350};lastTick=performance.now();animation=requestAnimationFrame(tick);}
+        else{cursor=target;render();}
     }
-    function current(){const index=data ? currentIndex():-1;return index>=0 ? data.frames[index]:null;}
-    function stop(){playing=false;if(animation)cancelAnimationFrame(animation);animation=null;el('reconstructionPlay').textContent='▶ Старт';}
-    function seek(t){stop();cursor=Math.max(data.episode.start,Math.min(Number(t),data.episode.end));render();}
     function tick(now){
-        if(!playing)return;
-        cursor=Math.min(data.episode.end,cursor+(now-lastTick)*Number(el('reconstructionRate').value));lastTick=now;render();
-        if(cursor>=data.episode.end)stop();else animation=requestAnimationFrame(tick);
+        const dt=Math.max(0,(now-lastTick)/1000);lastTick=now;
+        if(tween){const k=Math.min(1,(now-tween.start)/tween.duration);cursor=lerp(tween.from,tween.to,k*k*(3-2*k));if(k===1)tween=null;}
+        else if(playing)cursor=Math.min(data.episode.end,cursor+dt*1000*Number(el('reconstructionRate').value));
+        render(dt);if(cursor>=data.episode.end&&playing)stop();
+        if(playing||tween)animation=requestAnimationFrame(tick);else animation=null;
     }
-    function toggle(){
-        if(playing){stop();return;}if(!data?.frames.length)return;
-        if(cursor>=data.episode.end)cursor=data.episode.start;
-        playing=true;el('reconstructionPlay').textContent='Ⅱ Пауза';lastTick=performance.now();animation=requestAnimationFrame(tick);
+    function toggle(){if(playing||tween){stop();render();return;}if(!data?.frames.length)return;if(cursor>=data.episode.end)cursor=data.episode.start;playing=true;el('reconstructionPlay').textContent='Ⅱ Пауза';lastTick=performance.now();animation=requestAnimationFrame(tick);}
+    function step(delta){if(!data?.frames.length)return;const i=index();let target=i;if(delta>0)target=i+1;else if(i>=0&&data.frames[i].t>=cursor-1)target=i-1;seek(data.frames[Math.max(0,Math.min(data.frames.length-1,target))].t,true);}
+    function moment(delta){if(!data?.moments.length)return;const times=data.moments.map(m=>m.t);const target=delta>0?times.find(t=>t>cursor+1):[...times].reverse().find(t=>t<cursor-1);seek(target??(delta>0?times[times.length-1]:times[0]),true);}
+    function point(path,s){
+        if(path.points.length===1||path.length===0)return path.points[0];s=Math.max(0,Math.min(s,path.length));
+        let lo=1,hi=path.acc.length-1;while(lo<hi){const mid=(lo+hi)>>>1;if(path.acc[mid]<s)lo=mid+1;else hi=mid;}
+        const k=(s-path.acc[lo-1])/Math.max(1e-6,path.acc[lo]-path.acc[lo-1]);return path.points[lo-1].map((v,i)=>lerp(v,path.points[lo][i],k));
     }
-    function draw(){
-        const canvas=el('reconstructionCanvas'),rect=canvas.getBoundingClientRect(),w=Math.max(100,rect.width),h=Math.max(250,rect.height),ratio=window.devicePixelRatio||1;
-        canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
-        const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.font='12px Helvetica, Arial, sans-serif';
-        const gradient=ctx.createLinearGradient(0,0,0,h);gradient.addColorStop(0,'#ffffff');gradient.addColorStop(1,'#f1f5f9');ctx.fillStyle=gradient;ctx.fillRect(0,0,w,h);
-        ctx.strokeStyle='#e2e8f0';ctx.lineWidth=1;ctx.setLineDash([2,5]);ctx.beginPath();for(let x=0;x<w;x+=50){ctx.moveTo(x,0);ctx.lineTo(x,h);}for(let y=0;y<h;y+=50){ctx.moveTo(0,y);ctx.lineTo(w,y);}ctx.stroke();ctx.setLineDash([]);
-        if(!data)return;
-        const bounds=data.bounds,padding=55,top=75,bottom=40;
-        let point=()=>[w/2,h/2],scale=1;
-        if(bounds){
-            const dx=bounds.max_x-bounds.min_x,dy=bounds.max_y-bounds.min_y;
-            scale=Math.min((w-padding*2)/Math.max(20,dx),(h-top-bottom)/Math.max(20,dy));
-            const cx=(bounds.min_x+bounds.max_x)/2,cy=(bounds.min_y+bounds.max_y)/2;
-            point=p=>[w/2+(p[0]-cx)*scale,top+(h-top-bottom)/2-(p[1]-cy)*scale];
-            let previous=null;
-            for(const frame of data.frames){
-                if(!frame.position){previous=null;continue;}
-                if(previous && frame.t-previous.t<=10000){
-                    ctx.strokeStyle=frame.localization===false||previous.localization===false?'#d2a050':'#94a3b8';ctx.lineWidth=3;ctx.setLineDash(frame.localization===false?[5,4]:[]);
-                    ctx.beginPath();ctx.moveTo(...point(previous.position));ctx.lineTo(...point(frame.position));ctx.stroke();
-                }previous=frame;
-            }
-            ctx.setLineDash([]);const meters=Math.max(1,Math.round(70/scale));ctx.strokeStyle='#64748b';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(18,h-23);ctx.lineTo(18+meters*scale,h-23);ctx.stroke();ctx.fillStyle='#64748b';ctx.fillText(meters+' м',18,h-30);
+    function heading(path,s){const a=point(path,s-10),b=point(path,s+10);return Math.atan2(b[1]-a[1],b[0]-a[0]);}
+    function offset(path,s,side){const p=point(path,s),h=heading(path,s),extension=s<0?s:s>path.length?s-path.length:0;return[p[0]+Math.cos(h)*extension-Math.sin(h)*side,p[1]+Math.sin(h)*extension+Math.cos(h)*side];}
+    function progress(frame){
+        let s=frame.s;const next=data.frames[index()+1];
+        if(s!=null&&next&&next.path_segment===frame.path_segment&&next.t>frame.t&&next.t-frame.t<=10000&&frame.localization!==false){s=lerp(s,next.s,Math.max(0,Math.min(1,(cursor-frame.t)/(next.t-frame.t))));}
+        return s;
+    }
+    function context(id){const canvas=el(id),w=Math.max(100,canvas.clientWidth),h=canvas.clientHeight,ratio=devicePixelRatio||1;const width=Math.round(w*ratio),height=Math.round(h*ratio);if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);ctx.font='12px Helvetica, Arial, sans-serif';return{canvas,ctx,w,h};}
+    function drawMap(dt=0){
+        const{ctx,w,h}=context('reconstructionCanvas');ctx.fillStyle='#e9eeea';ctx.fillRect(0,0,w,h);
+        const frame=current();if(!frame){ctx.fillStyle='#697386';ctx.fillText(data?.frames.length?'До выбранного момента нет записи':'Нет записей для реконструкции',20,h/2);return;}
+        let path=frame.path_segment==null?null:data.paths[frame.path_segment],s=progress(frame),schematic=false;
+        if(!path||path.length<.1){schematic=true;path={points:[[0,-160],[0,180]],acc:[0,340],length:340};s=160;}
+        const desired=heading(path,s);if(head==null||!dt)head=desired;else{const delta=Math.atan2(Math.sin(desired-head),Math.cos(desired-head));head+=delta*Math.min(1,dt*5);}
+        const center=point(path,s),a=Math.PI/2-head;
+        const w2s=p=>{const dx=p[0]-center[0],dy=p[1]-center[1];return[w/2+(dx*Math.cos(a)-dy*Math.sin(a))*scale,h*.68-(dx*Math.sin(a)+dy*Math.cos(a))*scale];};
+        const to=(distance,side=0)=>w2s(offset(path,distance,side));
+        // Keep the vehicle rigid even when a short/noisy GPS curve doubles back.
+        const bodyTo=(distance,side=0)=>w2s([center[0]+Math.cos(head)*distance-Math.sin(head)*side,center[1]+Math.sin(head)*distance+Math.cos(head)*side]);
+        const visible=Math.hypot(w,h)/scale,low=Math.max(0,s-visible),high=Math.min(path.length,s+visible);
+        ctx.strokeStyle='#dce3de';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<w;x+=40){ctx.moveTo(x,0);ctx.lineTo(x,h);}for(let y=0;y<h;y+=40){ctx.moveTo(0,y);ctx.lineTo(w,y);}ctx.stroke();
+        const line=(start,end,side,color,width)=>{if(end<=start)return;ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();for(let d=start;d<end;d+=1.5){const p=to(d,side);if(d===start)ctx.moveTo(...p);else ctx.lineTo(...p);}ctx.lineTo(...to(end,side));ctx.stroke();};
+        for(let d=Math.floor(low/2)*2;d<=high;d+=2){ctx.strokeStyle=palette.sleeper;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...to(d,-1.35));ctx.lineTo(...to(d,1.35));ctx.stroke();}
+        line(low,s,0,'#b6d9de',9);
+        for(const over of data.over){const ia=index(over.start),ib=index(over.end);if(ia>=0&&ib>=0&&data.frames[ia].path_segment===frame.path_segment&&data.frames[ib].path_segment===frame.path_segment)line(Math.max(low,data.frames[ia].s),Math.min(high,data.frames[ib].s),0,'#d9aaa6',10);}
+        line(low,high,-.75,palette.rail,2);line(low,high,.75,palette.rail,2);
+        data.moments.forEach((m,i)=>{const f=data.frames[index(m.t)];if(!f||f.path_segment==null||f.path_segment!==frame.path_segment)return;const p=to(f.s);if(p[1]<90||p[1]>h-30||p[0]<20||p[0]>w-20)return;ctx.strokeStyle=palette.system;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(...p);ctx.lineTo(p[0]-28,p[1]);ctx.stroke();ctx.beginPath();ctx.arc(p[0]-28,p[1],10,0,Math.PI*2);ctx.fillStyle=m.t<=cursor?palette.system:'#fff';ctx.fill();ctx.stroke();ctx.fillStyle=m.t<=cursor?'#fff':palette.system;ctx.textAlign='center';ctx.fillText(i+1,p[0]-28,p[1]+4);ctx.textAlign='left';});
+        const danger=frame.reactions.danger,ahead=Math.max(8,Math.min(45,(frame.speed??0)/3.6*3,Math.max(8,(h*.68-110)/scale-15)));
+        if(danger>0){ctx.fillStyle=danger===2?'#c8504b28':'#e8b63030';ctx.beginPath();[bodyTo(15,-1.6),bodyTo(15,1.6),bodyTo(15+ahead,5),bodyTo(15+ahead,-5)].forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fill();}
+        const object=frame.object_type;
+        if(danger>0&&['Ped','Pedestrian','Vehicle','Car','Tram'].includes(object)){
+            const p=bodyTo(15+ahead,object==='Ped'||object==='Pedestrian'?2.2:3.2);ctx.save();ctx.translate(...p);ctx.strokeStyle=palette.ink;ctx.lineWidth=2;
+            if(object==='Ped'||object==='Pedestrian'){ctx.strokeStyle=palette.crit;ctx.beginPath();ctx.arc(0,0,16,0,Math.PI*2);ctx.stroke();ctx.strokeStyle=palette.ink;ctx.beginPath();ctx.arc(0,-6,3,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(0,-3);ctx.lineTo(0,5);ctx.moveTo(-6,0);ctx.lineTo(6,0);ctx.moveTo(0,5);ctx.lineTo(-5,11);ctx.moveTo(0,5);ctx.lineTo(5,11);ctx.stroke();}
+            else{ctx.fillStyle=object==='Tram'?'#7b8596':palette.driver;ctx.beginPath();ctx.roundRect(-12,-22,24,44,5);ctx.fill();ctx.stroke();ctx.fillStyle='#fff9';ctx.fillRect(-8,-16,16,8);}
+            ctx.restore();ctx.fillStyle=palette.ink;ctx.fillText((frame.object||'Объект')+' · условно',Math.max(12,Math.min(w-170,p[0]+22)),Math.max(110,Math.min(h-30,p[1]-20)));
         }
-        const index=currentIndex(),frame=current(),next=data.frames[index+1];
-        if(!frame){ctx.fillStyle='#64748b';ctx.fillText(data.frames.length?'До выбранного момента нет записи':'В этом эпизоде нет записей',20,h/2);return;}
-        let position=frame.position,angle=0,interpolated=false;
-        if(position && next?.position && next.t>frame.t && next.t-frame.t<=10000 && frame.localization!==false && next.localization!==false){
-            const fraction=Math.max(0,Math.min(1,(cursor-frame.t)/(next.t-frame.t)));
-            position=position.map((v,i)=>v+(next.position[i]-v)*fraction);interpolated=fraction>0;
-            angle=Math.atan2(-(next.position[1]-frame.position[1]),next.position[0]-frame.position[0]);
+        if(frame.reactions.trafficlight>0||object==='TrafficLightSignal'){
+            const p=bodyTo(15+ahead,-4.5);ctx.fillStyle=palette.ink;ctx.beginPath();ctx.roundRect(p[0]-9,p[1]-30,18,48,5);ctx.fill();['red','yellow','green'].forEach((name,i)=>{ctx.fillStyle=frame.light_color===name?{red:palette.crit,yellow:'#e8b630',green:'#2f9467'}[name]:'#5a6573';ctx.beginPath();ctx.arc(p[0],p[1]-21+i*14,5,0,Math.PI*2);ctx.fill();});ctx.strokeStyle=palette.ink;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(p[0],p[1]+18);ctx.lineTo(p[0],p[1]+30);ctx.stroke();ctx.fillStyle='#647083';ctx.fillText('Светофор · условно',Math.max(12,Math.min(w-150,p[0]-150)),Math.max(110,p[1]-35));
         }
-        const [x,y]=position?point(position):[w/2,h/2];
-        ctx.fillStyle='#64748b';ctx.fillText(!position?'Нет GPS: положение вагона условное':frame.localization===false?'GPS: локализация не сошлась':interpolated?'Плавное положение между GPS-записями':'Положение по GPS-записи',16,22);
-        const lightColors={red:'#ef4444',yellow:'#eab308',green:'#22c55e',unknown:'#94a3b8'};
-        ctx.fillStyle=lightColors[frame.light_color];ctx.beginPath();ctx.arc(w-24,20,7,0,Math.PI*2);ctx.fill();
-        ctx.textAlign='right';ctx.fillStyle='#475569';ctx.fillText(frame.light_color==='unknown'?'Цвет светофора неизвестен':{red:'Красный',yellow:'Жёлтый',green:'Зелёный'}[frame.light_color],w-38,44);
-        if(frame.object){ctx.fillStyle='#f97316';ctx.fillText('Объект: '+frame.object+' · без координат',w-16,64);}ctx.textAlign='left';
-        ctx.save();ctx.translate(x,y);ctx.rotate(angle);if(cursor-frame.t>10000)ctx.globalAlpha=.45;
-        if(frame.warning){ctx.fillStyle='#eab30840';ctx.beginPath();ctx.arc(0,0,40,0,Math.PI*2);ctx.fill();}
-        ctx.fillStyle='#00000020';ctx.fillRect(-28,-10,58,27);ctx.fillStyle='#0284c7';ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(-28,-14,56,28,6);ctx.fill();ctx.stroke();
-        ctx.fillStyle='#e0f2fe';ctx.fillRect(14,-10,8,20);ctx.fillRect(-15,-9,12,6);ctx.fillRect(-15,3,12,6);
-        if(frame.left_turn){ctx.fillStyle='#f97316';ctx.fillRect(24,-17,5,5);}if(frame.right_turn){ctx.fillStyle='#f97316';ctx.fillRect(24,12,5,5);}
-        if(frame.braking){ctx.fillStyle='#ef4444';ctx.fillRect(-31,-10,4,7);ctx.fillRect(-31,3,4,7);}
-        ctx.restore();ctx.fillStyle='#334155';ctx.fillText('Трамвай',Math.max(5,x-28),Math.max(80,y-23));
+        const polygon=(corners,color)=>{ctx.beginPath();corners.forEach(([d,side],i)=>{const p=bodyTo(d,side);if(i)ctx.lineTo(...p);else ctx.moveTo(...p);});ctx.closePath();ctx.fillStyle=color;ctx.fill();};
+        ctx.save();ctx.shadowColor='#26304428';ctx.shadowBlur=18;polygon([[-15,-1.6],[15,-1.6],[15,1.6],[-15,1.6]],'#fff');ctx.restore();ctx.strokeStyle=palette.ink;ctx.lineWidth=1.5;ctx.stroke();
+        const nose=frame.system_brake?palette.system:frame.driver_brake?palette.driver:palette.moving;polygon([[11,-1.6],[15,-1.6],[15,1.6],[11,1.6]],nose);
+        for(const d of [-8,-2,4]){polygon([[d,-1.1],[d+3,-1.1],[d+3,1.1],[d,1.1]],'#dce8ee');}
+        if(frame.braking||frame.system_brake||frame.driver_brake){for(const side of [-1.2,1.2]){const p=bodyTo(-15,side);ctx.fillStyle=palette.crit;ctx.beginPath();ctx.arc(...p,3,0,Math.PI*2);ctx.fill();}}
+        if(frame.limit!=null){const p=bodyTo(10,-5);ctx.fillStyle='#fff';ctx.strokeStyle=palette.crit;ctx.lineWidth=4;ctx.beginPath();ctx.arc(...p,18,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle=palette.ink;ctx.textAlign='center';ctx.fillText(number(frame.limit,0),p[0],p[1]+4);ctx.textAlign='left';}
+        const meters=Math.max(1,Math.round(60/scale));ctx.strokeStyle='#647083';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(20,h-23);ctx.lineTo(20+meters*scale,h-23);ctx.stroke();ctx.fillStyle='#647083';ctx.fillText(meters+' м',20,h-32);
+        ctx.textAlign='right';ctx.fillStyle='#647083';ctx.fillText(schematic?'Путь условный · нет геометрии':frame.localization===false?'GPS: локализация не сошлась':path.motion==='sensors'?'Продвижение по датчикам · привязка GPS':'Продвижение по GPS',w-18,h-20);ctx.textAlign='left';
     }
-    function render(){
-        if(!data)return;
-        el('reconstructionSlider').value=cursor;el('reconstructionTime').textContent=clock(cursor)+' МСК · '+numeric((cursor-data.episode.start)/1000)+' с / '+numeric((data.episode.end-data.episode.start)/1000)+' с';
-        const frame=current();el('reconstructionSource').disabled=!frame;
-        if(frame){
-            const controller={driver:'Водитель',cpilot:'Система',auto:'Система',system:'Система'}[frame.controller]||frame.controller||'нет данных';
-            const entries=[['Запись',clock(frame.t)+' · '+frame.ref.file+' #'+frame.ref.record],['Возраст записи',numeric((cursor-frame.t)/1000)+' с'+(cursor-frame.t>10000?' · разрыв данных':'')],['Скорость датчиков',numeric(frame.speed)+' км/ч'],['GPS-скорость',numeric(frame.gps_speed)+' км/ч'],['Широта',numeric(frame.lat,6)],['Долгота',numeric(frame.lon,6)],['Маршрут',frame.route||'нет данных'],['Управление',controller],['Предупреждение',flag(frame.warning)+(frame.warn_level==null?'':' · уровень '+numeric(frame.warn_level,0))],['Тормозная обратная связь',flag(frame.braking)+(frame.brakes.length?' · '+frame.brakes.join(', '):'')],['Торможение по командам',[frame.system_brake?'система':'',frame.driver_brake?'водитель':''].filter(Boolean).join(', ')||'не подтверждено'],['Поворотники','левый: '+flag(frame.left_turn)+' · правый: '+flag(frame.right_turn)],['Подсистема светофора',frame.light_status||'нет данных']];
-            el('reconstructionTelemetry').innerHTML=entries.map(([label,value])=>`<div><small>${escape(label)}</small><span>${escape(value)}</span></div>`).join('');
-        }else el('reconstructionTelemetry').textContent='Нет записи на выбранный момент';
-        draw();
+    function drawTimeline(){
+        const{ctx,w,h}=context('reconstructionTimeline');if(!data)return;
+        const left=65,width=w-left-15,top=24,bottom=h-78,span=Math.max(1,data.episode.end-data.episode.start);
+        const x=t=>left+(t-data.episode.start)/span*width;
+        const max=data.frames.reduce((max,f)=>Math.max(max,f.speed??0,f.goal_speed??0,f.limit??0),60);const ceiling=Math.ceil(max/20)*20,y=v=>bottom-v/ceiling*(bottom-top);
+        for(const g of data.gaps){ctx.fillStyle='#f6e3e1';ctx.fillRect(x(g.start),top,Math.max(2,x(g.end)-x(g.start)),bottom-top);}
+        for(const o of data.over){ctx.fillStyle='#f9e7e4';ctx.fillRect(x(o.start),top,Math.max(2,x(o.end)-x(o.start)),bottom-top);}
+        ctx.font='10px Helvetica, Arial, sans-serif';for(let i=0;i<=3;i++){const v=ceiling*i/3;ctx.strokeStyle='#eef0f5';ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(w-15,y(v));ctx.stroke();ctx.fillStyle='#8b93a3';ctx.textAlign='right';ctx.fillText(number(v,0),left-10,y(v)+3);}ctx.textAlign='left';
+        for(const[key,color,dashed]of[['speed',palette.ink,false],['goal_speed',palette.moving,true],['limit','#8391a7',true]]){ctx.strokeStyle=color;ctx.lineWidth=key==='speed'?2:1.5;ctx.setLineDash(dashed?[4,3]:[]);ctx.beginPath();let prev=null;for(const f of data.frames){const v=f[key];if(v==null){prev=null;continue;}if(!prev||f.t-prev.t>10000)ctx.moveTo(x(f.t),y(v));else if(key==='limit'){ctx.lineTo(x(f.t),y(prev[key]));ctx.lineTo(x(f.t),y(v));}else ctx.lineTo(x(f.t),y(v));prev=f;}ctx.stroke();ctx.setLineDash([]);}
+        [['Brake','Торможение',palette.system],['Warn','Предупр.',palette.driver],['OverSpeed','Превыш.',palette.moving]].forEach(([event,label,color],i)=>{const yy=bottom+13+i*15;ctx.fillStyle='#8b93a3';ctx.fillText(label,1,yy+3);ctx.fillStyle=color;for(const f of data.frames)if(f.event===event)ctx.fillRect(x(f.t),yy-3,2,6);});
+        for(const m of data.moments){ctx.fillStyle=palette.system;ctx.beginPath();ctx.arc(x(m.t),top-9,3,0,Math.PI*2);ctx.fill();}
+        ctx.fillStyle='#8b93a3';for(let i=0;i<=4;i++){ctx.textAlign=i===0?'left':i===4?'right':'center';ctx.fillText(clock(data.episode.start+span*i/4).slice(0,8),left+width*i/4,h-7);}ctx.textAlign='left';
+        ctx.strokeStyle=palette.ink;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x(cursor),top-16);ctx.lineTo(x(cursor),h-21);ctx.stroke();
     }
-    async function open(url,start,onSource){
-        stop();const version=++request;data=null;sourceCallback=onSource;
-        el('reconstructionInfo').textContent='Загружаем эпизод…';el('reconstructionEvents').replaceChildren();el('reconstructionTelemetry').replaceChildren();el('reconstructionNotes').replaceChildren();
-        for(const id of ['reconstructionPlay','reconstructionRewind','reconstructionFirstEvent','reconstructionSource','reconstructionSlider'])el(id).disabled=true;
-        if(!el('reconstructionModal').open)el('reconstructionModal').showModal();draw();
+    function badge(text,kind='off'){return `<span class="recon-chip ${kind}">${escape(text)}</span>`;}
+    function flag(v,label){return badge(v==null?'нет данных':v?'вкл':'выкл',v?'critical':'off');}
+    function panel(frame){
+        if(!frame){el('reconstructionTelemetry').innerHTML='<p class="muted">Нет записи на выбранный момент.</p>';return;}
+        const row=(label,value)=>`<div class="recon-state-row"><span>${escape(label)}</span><div>${value}</div></div>`;
+        const section=label=>`<h4 class="recon-state-section">${label}</h4>`;
+        const speed=(label,v,kind)=>`<div class="recon-speed-row"><span>${label}</span><div><i class="${kind}" style="width:${Math.max(0,Math.min(100,(v??0)/60*100))}%"></i></div><b>${number(v)}</b></div>`;
+        let html=section('Скорость · км/ч')+speed('По датчикам',frame.speed,'actual')+speed('Требуемая',frame.goal_speed,'goal')+speed('Ограничение¹',frame.limit,'limit');
+        if(data.over.some(o=>o.start<=cursor&&cursor<=o.end))html+=row('Превышение',badge('+'+number(frame.speed-frame.limit)+' км/ч','critical'));
+        html+=section('Реакция системы');
+        for(const[label,key]of[['Опасный объект','danger'],['Светофор','trafficlight'],['Ограничитель','speedlimit']]){const v=frame.reactions[key];html+=row(label,badge(v===2?'торможение':v===1?'предупреждение':v===0?'нет':'нет данных',v===2?'critical':v===1?'warning':'off'));}
+        const controller={driver:'Водитель',cpilot:'Система',auto:'Система',system:'Система'}[frame.controller]||frame.controller||'не определено';
+        const modes={Moving:'Движение',Warn_Moving:'С предупреждением',Yield:'Уступает управление',Yield_await:'Ожидание',Start_Moving:'Трогание',Pilot_Ready:'Готовность'};
+        html+=row('Управление',badge(controller,controller==='Система'?'system':controller==='Водитель'?'driver':'off'))+row('Режим',badge(modes[frame.mode]||frame.mode||'нет данных'));
+        html+=section('Торможение и тяга');
+        const action=(value,kind)=>badge({brake:'тормозит',traction:'тяга',neutral:'нейтраль',inactive:'без управления'}[value]||'нет данных',value==='brake'?kind:'off');
+        html+=row('Система',action(frame.system_action,'system'))+row('Водитель · рукоятка',action(frame.driver_action,'driver'));
+        html+='<div class="recon-brake-flags">'+Object.entries({is_mechanical_brake_fb:'Механический',is_rail_brake_fb:'Рельсовый',is_emergency_brake_fb:'Экстренный',is_crash_brake_fb:'Аварийный'}).map(([k,label])=>`<div><i class="${frame.feedback[k]===true?'on':frame.feedback[k]===false?'off':'unknown'}"></i>${label}<small>${frame.feedback[k]==null?'?':frame.feedback[k]?'вкл':'выкл'}</small></div>`).join('')+'</div>';
+        html+=row('Юз колёс',flag(frame.skid))+section('Водитель и сигналы')+row('Предупреждение',badge(frame.warn_level==null?'нет данных':frame.warn_level>0?'уровень '+number(frame.warn_level,0):'нет',frame.warn_level>0?'warning':'off'));
+        html+=row('Педаль безопасности',badge(frame.pedal==null?'нет данных':frame.pedal?'нажата':'отпущена',frame.pedal?'ok':'off'))+row('Звонок',flag(frame.horn));
+        html+=row('Реверсор',badge({forward:'вперёд',backward:'назад',neutrally:'нейтраль'}[frame.reverser]||frame.reverser||'нет данных'));
+        html+=`<details class="recon-source-details"><summary>Источник и координаты</summary><p>${escape(frame.ref.file)} · запись ${frame.ref.record}</p><p>GPS: ${number(frame.lat,6)}, ${number(frame.lon,6)} · ${number(frame.gps_speed)} км/ч</p><p>Маршрут: ${escape(frame.route||'нет данных')}</p><p>¹ Ограничение восстановлено по ровному участку требуемой скорости без объектов.</p></details>`;
+        el('reconstructionTelemetry').innerHTML=html;
+    }
+    function render(dt=0){
+        if(!data)return;const i=index(),frame=current();
+        el('reconstructionSlider').value=cursor;el('reconstructionTime').textContent=clock(cursor)+' МСК · '+number((cursor-data.episode.start)/1000)+' / '+number((data.episode.end-data.episode.start)/1000)+' с';
+        el('reconstructionSceneTime').textContent=clock(cursor).slice(0,10);el('reconstructionSceneSpeed').textContent=number(frame?.speed);
+        el('reconstructionMotionLabel').textContent=(playing?'Воспроизведение':tween?'Переход':'Пауза')+' · '+number(Number(el('reconstructionRate').value),2)+'×'+(frame&&cursor-frame.t>10000?' · разрыв данных':'');
+        el('reconstructionFrameLabel').textContent=frame?'Кадр '+(i+1)+' / '+data.frames.length:'Нет записи';el('reconstructionSource').disabled=!frame;
+        if(i!==lastFrame){panel(frame);lastFrame=i;}
+        const active=data.moments.reduce((found,m,index)=>m.t<=cursor?index:found,-1);
+        el('reconstructionEvents').querySelectorAll('button').forEach((button,i)=>{button.classList.toggle('active',i===active);button.classList.toggle('past',i<=active);});
+        drawMap(dt);drawTimeline();
+    }
+    function zoom(factor){scale=Math.max(1.2,Math.min(8,scale*factor));el('reconstructionZoomLabel').textContent=number(scale)+' пикс/м';if(data)drawMap();}
+    function snapshot(){
+        if(!data)return;const map=el('reconstructionCanvas'),timeline=el('reconstructionTimeline'),w=map.clientWidth,side=340,height=Math.max(850,map.clientHeight+timeline.clientHeight+100);
+        const canvas=document.createElement('canvas');canvas.width=w+side+48;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#f4f6fa';ctx.fillRect(0,0,canvas.width,height);ctx.font='bold 20px Helvetica, Arial';ctx.fillStyle=palette.ink;ctx.fillText('2D-реконструкция · '+clock(cursor)+' МСК',20,34);ctx.drawImage(map,20,58,w,map.clientHeight);ctx.drawImage(timeline,20,map.clientHeight+80,w,timeline.clientHeight);
+        ctx.font='12px Helvetica, Arial';let y=62;const texts=[el('reconstructionInfo').textContent,...[...el('reconstructionTelemetry').querySelectorAll('.recon-state-section,.recon-state-row,.recon-speed-row,.recon-brake-flags')].map(e=>e.matches('.recon-state-section')?e.textContent:[...e.children].map(c=>c.textContent.trim()).filter(Boolean).join(' · ')),...data.moments.map(m=>clock(m.t)+' · '+m.label)];
+        for(const text of texts){let line='';for(const word of text.split(/\s+/)){if(ctx.measureText(line+' '+word).width>side-20){ctx.fillText(line,w+38,y);y+=17;line=word;}else line+=(line?' ':'')+word;}ctx.fillText(line,w+38,y);y+=24;if(y>height-60)break;}ctx.fillStyle='#697386';ctx.fillText('Положение объектов и геометрия рельсов условные.',20,height-22);
+        canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='recon-'+clock(cursor).replaceAll(':','-')+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},'image/png');
+    }
+    async function open(url,start,onSource,settings={}){
+        stop();const version=++request;data=null;options=settings;sourceCallback=onSource;lastFrame=-2;head=null;
+        el('reconstructionInfo').textContent='Подготавливаем реконструкцию…';el('reconstructionEvents').replaceChildren();el('reconstructionTelemetry').replaceChildren();el('reconstructionNotes').textContent='';
+        el('reconstructionModal').querySelectorAll('button:not(#closeReconstruction),input,select').forEach(button=>button.disabled=true);
+        if(!el('reconstructionModal').open)el('reconstructionModal').showModal();drawMap();
         try{
-            const response=await fetch(url);const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось загрузить реконструкцию');if(version!==request)return;
-            data=result;cursor=Math.max(data.episode.start,Math.min(start,data.episode.end));
-            el('reconstructionInfo').textContent=clock(data.episode.start)+'–'+clock(data.episode.end)+' МСК · '+data.coverage.records+' записей · GPS: '+data.coverage.gps_records;
-            el('reconstructionEvents').innerHTML=data.events.map(event=>`<button data-time="${event.t}">${clock(event.t)}<span>${escape(event.label)}</span></button>`).join('')||'<p class="muted">Ключевые события не записаны.</p>';
-            el('reconstructionNotes').textContent=data.notes.join(' ');
-            el('reconstructionSlider').min=data.episode.start;el('reconstructionSlider').max=data.episode.end;
-            for(const id of ['reconstructionPlay','reconstructionRewind','reconstructionSlider'])el(id).disabled=!data.frames.length;
+            const response=await fetch(url),result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось загрузить реконструкцию');if(version!==request)return;
+            data=result;data.moments=data.moments||data.events;cursor=Math.max(data.episode.start,Math.min(start,data.episode.end));
+            el('reconstructionInfo').textContent=clock(data.episode.start).slice(0,8)+' — '+clock(data.episode.end).slice(0,8)+' МСК · '+data.coverage.records+' записей · GPS: '+data.coverage.gps_records;
+            el('reconstructionEvents').innerHTML=data.moments.map((m,i)=>`<button data-time="${m.t}"><span class="recon-moment-number">${i+1}</span><span><b>${clock(m.t).slice(0,8)}</b><span>${escape(m.label)}</span></span></button>`).join('')||'<p class="muted">В этом интервале нет моментов хроники.</p>';
+            el('reconstructionNotes').textContent=data.notes.join(' ');el('reconstructionSlider').min=data.episode.start;el('reconstructionSlider').max=data.episode.end;
+            el('reconstructionModal').querySelectorAll('button:not(#closeReconstruction),input,select').forEach(button=>button.disabled=!data.frames.length);
             el('reconstructionPlay').disabled=!data.frames.length||data.episode.start===data.episode.end;
-            el('reconstructionFirstEvent').disabled=!data.events.length;render();
+            for(const id of ['reconstructionFirstEvent','reconstructionPreviousMoment','reconstructionNextMoment'])el(id).disabled=!data.moments.length;
+            el('reconstructionPreviousEpisode').disabled=!options.hasPrevious;el('reconstructionNextEpisode').disabled=!options.hasNext;zoom(1);render();
         }catch(error){if(version===request)el('reconstructionInfo').textContent=error.message;throw error;}
     }
+    function episode(delta){if((delta<0&&!options.hasPrevious)||(delta>0&&!options.hasNext))return;stop();Promise.resolve(options.onEpisode?.(delta)).catch(error=>el('reconstructionInfo').textContent=error.message);}
     el('closeReconstruction').addEventListener('click',()=>el('reconstructionModal').close());
-    el('reconstructionModal').addEventListener('cancel',stop);
-    el('reconstructionModal').addEventListener('close',()=>{stop();request++;});
-    el('reconstructionPlay').addEventListener('click',toggle);
-    el('reconstructionSlider').addEventListener('input',event=>seek(event.target.value));
-    el('reconstructionRewind').addEventListener('click',()=>seek(data.episode.start));
-    el('reconstructionFirstEvent').addEventListener('click',()=>{if(data.events.length)seek(data.events[0].t);});
-    el('reconstructionEvents').addEventListener('click',event=>{const button=event.target.closest('button[data-time]');if(button)seek(button.dataset.time);});
+    el('reconstructionModal').addEventListener('cancel',stop);el('reconstructionModal').addEventListener('close',()=>{stop();request++;});
+    el('reconstructionPlay').addEventListener('click',toggle);el('reconstructionSlider').addEventListener('input',e=>seek(e.target.value));
+    el('reconstructionRewind').addEventListener('click',()=>seek(data.episode.start));el('reconstructionFirstEvent').addEventListener('click',()=>{if(data.moments.length)seek(data.moments[0].t,true);});
+    el('reconstructionPreviousFrame').addEventListener('click',()=>step(-1));el('reconstructionNextFrame').addEventListener('click',()=>step(1));
+    el('reconstructionPreviousMoment').addEventListener('click',()=>moment(-1));el('reconstructionNextMoment').addEventListener('click',()=>moment(1));
+    el('reconstructionPreviousEpisode').addEventListener('click',()=>episode(-1));el('reconstructionNextEpisode').addEventListener('click',()=>episode(1));
+    el('reconstructionZoomOut').addEventListener('click',()=>zoom(1/1.25));el('reconstructionZoomIn').addEventListener('click',()=>zoom(1.25));el('reconstructionSnapshot').addEventListener('click',snapshot);
+    el('reconstructionRate').addEventListener('change',()=>{if(data)render();});
+    el('reconstructionEvents').addEventListener('click',event=>{const button=event.target.closest('button[data-time]');if(button)seek(button.dataset.time,true);});
+    el('reconstructionTimeline').addEventListener('pointerdown',event=>{if(!data)return;event.currentTarget.setPointerCapture(event.pointerId);const rect=event.currentTarget.getBoundingClientRect();seek(data.episode.start+Math.max(0,Math.min(1,(event.clientX-rect.left-65)/(rect.width-80)))*(data.episode.end-data.episode.start));});
+    el('reconstructionTimeline').addEventListener('pointermove',event=>{if(event.buttons===1&&event.currentTarget.hasPointerCapture(event.pointerId)){const rect=event.currentTarget.getBoundingClientRect();seek(data.episode.start+Math.max(0,Math.min(1,(event.clientX-rect.left-65)/(rect.width-80)))*(data.episode.end-data.episode.start));}});
     el('reconstructionSource').addEventListener('click',()=>{const frame=current();if(frame){stop();el('reconstructionModal').close();Promise.resolve(sourceCallback(frame)).catch(error=>{el('notice').textContent=error.message;el('notice').className='notice error';});}});
-    new ResizeObserver(()=>{if(el('reconstructionModal').open)draw();}).observe(el('reconstructionCanvas'));
-    return {open};
+    el('reconstructionModal').addEventListener('keydown',event=>{
+        if(!data||['INPUT','SELECT','TEXTAREA'].includes(event.target.tagName)||event.key==='Escape')return;
+        const key=event.key.toLowerCase();let handled=true;
+        if(key===' '){toggle();}else if(key==='arrowright'||key==='arrowleft'){if(event.shiftKey)seek(cursor+(key==='arrowright'?5000:-5000),true);else step(key==='arrowright'?1:-1);}
+        else if(key==='n'||key==='p')moment(key==='n'?1:-1);else if(key==='home'||key==='end')seek(key==='home'?data.episode.start:data.episode.end,true);
+        else if(key==='pageup'||key==='pagedown')episode(key==='pageup'?-1:1);else if(key==='+'||key==='=')zoom(1.25);else if(key==='-')zoom(1/1.25);else if(key==='s')snapshot();
+        else if(key==='arrowup'||key==='arrowdown'){const select=el('reconstructionRate');select.selectedIndex=Math.max(0,Math.min(select.options.length-1,select.selectedIndex+(key==='arrowup'?1:-1)));render();}else handled=false;
+        if(handled)event.preventDefault();
+    });
+    new ResizeObserver(()=>{if(el('reconstructionModal').open){drawMap();if(data)drawTimeline();}}).observe(el('reconstructionCanvas'));
+    return{open};
 })();

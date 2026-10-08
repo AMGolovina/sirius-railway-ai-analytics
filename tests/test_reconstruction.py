@@ -36,6 +36,38 @@ class ReconstructionTests(unittest.TestCase):
         self.assertTrue(frame['left_turn']);self.assertFalse(frame['localization']);self.assertEqual(len(result['events']),1)
         self.assertEqual(result['events'][0]['frame'],0)
 
+    def test_sensor_progress_and_unknown_fallback(self):
+        rows=[self.row(i,latitude=59.9+i*.0001,longitude=30.4,m_speeds_values_1=v,m_speeds_values_2=v) for i,v in enumerate([0,0,36])]
+        result=build_reconstruction(rows,{'id':1,'start':rows[0]['t'],'end':rows[-1]['t']})
+        self.assertEqual(result['paths'][0]['motion'],'sensors')
+        self.assertEqual(result['frames'][0]['s'],0)
+        self.assertEqual(result['frames'][1]['s'],0)
+        self.assertAlmostEqual(result['frames'][2]['s'],result['paths'][0]['length'])
+        rows[1]['evidence'].pop('m_speeds_values_1');rows[1]['evidence'].pop('m_speeds_values_2')
+        fallback=build_reconstruction(rows,{'id':1,'start':rows[0]['t'],'end':rows[-1]['t']})
+        self.assertEqual(fallback['paths'][0]['motion'],'gps')
+        self.assertIsNone(fallback['frames'][1]['speed'])
+
+    def test_gaps_and_missing_gps_never_join_paths(self):
+        rows=[self.row(0,latitude=59.9,longitude=30.4),self.row(1),self.row(20,latitude=59.91,longitude=30.4),self.row(40,latitude=59.92,longitude=30.4)]
+        result=build_reconstruction(rows,{'id':1,'start':rows[0]['t'],'end':rows[-1]['t']})
+        self.assertEqual(len(result['paths']),3)
+        self.assertIsNone(result['frames'][1]['path_segment'])
+        self.assertEqual(len(result['gaps']),2)
+
+    def test_reactions_stable_limits_and_overspeed(self):
+        rows=[self.row(i,m_speeds_values_1=21,m_speeds_values_2=21,goal_speed=15,goal_obj_type='Unknown',m_speed_limit_act='ActuationAct',m_danger_obj_act='No',m_trafficlight_act='No',m_speed_mode=-5,handle='cpilot') for i in range(3)]
+        result=build_reconstruction(rows,{'id':1,'start':rows[0]['t'],'end':rows[-1]['t']})
+        self.assertEqual(result['frames'][0]['reactions']['speedlimit'],2)
+        self.assertEqual(result['frames'][0]['system_action'],'brake')
+        self.assertEqual(result['frames'][0]['limit'],15)
+        self.assertEqual(len(result['over']),1)
+        single=build_reconstruction(rows[:1],{'id':1,'start':rows[0]['t'],'end':rows[0]['t']})
+        self.assertIsNone(single['frames'][0]['limit'])
+        rows[1]['evidence']['goal_obj_type']='Ped'
+        split=build_reconstruction(rows,{'id':1,'start':rows[0]['t'],'end':rows[-1]['t']})
+        self.assertFalse(split['over'])
+
 class ReconstructionAPITests(unittest.TestCase):
     setUp=test_dashboard.DashboardTests.setUp
     tearDown=test_dashboard.DashboardTests.tearDown

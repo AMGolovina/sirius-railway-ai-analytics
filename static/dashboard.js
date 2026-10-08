@@ -300,6 +300,14 @@ async function generateAI() {
         if(state.trip.id===trip && state.selected?.id===episode){aiState.job=job;renderAIReport();await refreshAIResult();}
     } catch(error){if(state.trip.id===trip && state.selected?.id===episode){aiState.job={status:'error',error:error.message};renderAIReport();}}
 }
+async function openReconstruction(selected=state.selected){
+    if(!selected)throw Error('Выберите эпизод в списке или на шкале.');
+    const trip=state.trip.id,index=state.overview.episodes.findIndex(e=>e.id===selected.id);
+    await Reconstruction.open('/api/reconstruction?'+query({episode:selected.id}),state.cursor,async frame=>{if(state.trip.id!==trip)return;await navigate(frame.t,selected);await showRaw(frame.source_row_id);},{
+        hasPrevious:index>0,hasNext:index<state.overview.episodes.length-1,
+        onEpisode:async delta=>{const target=state.overview.episodes[index+delta];if(target){await openEpisode(target);await openReconstruction(target);}}
+    });
+}
 async function showRaw(id) {
     const data=await api('/api/raw',query({record:id}));
     $('modalTitle').textContent=`Исходная запись · ${data.ref.file}`;
@@ -337,7 +345,7 @@ async function init() {
     $('downloadAIInput').addEventListener('click',()=>{if(state.selected){const a=document.createElement('a');a.href='/api/ai/input?'+query({episode:state.selected.id});a.download='episode-input.csv';a.click();}});
     $('aiReport').addEventListener('click',safely(async event=>{const button=event.target.closest('button[data-time]');if(button){await navigate(Number(button.dataset.time),state.selected);await showRaw(Number(button.dataset.record));}}));
     for(const format of ['Csv','Json'])$('export'+format).addEventListener('click',()=>{const a=document.createElement('a');a.href='/api/export?'+query({format:format.toLowerCase()});a.download='episodes-for-ai.'+format.toLowerCase();a.click();});
-    $('reconstruction').addEventListener('click',safely(async()=>{if(!state.selected)throw Error('Выберите эпизод в списке или на шкале.');const selected=state.selected,trip=state.trip.id;await Reconstruction.open('/api/reconstruction?'+query({episode:selected.id}),state.cursor,async frame=>{if(state.trip.id!==trip)return;await navigate(frame.t,selected);await showRaw(frame.source_row_id);});}));
+    $('reconstruction').addEventListener('click',safely(()=>openReconstruction()));
     $('closeModal').addEventListener('click',()=>$('modal').close());
     new ResizeObserver(()=>{if(state.trip)drawAll();}).observe($('overview').parentElement);
     await chooseTrip();

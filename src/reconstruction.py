@@ -1,6 +1,6 @@
 """Episode telemetry and metric GPS projection for the supplied 2D replayer.
 
-Adapted from gemini-code-1791465971044.py: rendering lives in JS, original
+Adapted from recon2d.py: rendering lives in JS, original
 observations and timestamps remain unchanged, unknown values stay unknown.
 """
 import math
@@ -9,7 +9,7 @@ from .prepare import number
 
 RECONSTRUCTION_FIELDS = ['geo', 'left_turnsignal_on', 'right_turnsignal_on',
                          'light_status', 'traffic_light_color', 'm_trafficlight_fsm_state',
-                         'route_id']
+                         'route_id', 'fsm_state', 'course_reverser_pos']
 
 
 def coordinate(raw):
@@ -44,9 +44,18 @@ def build_reconstruction(rows, episode):
                  'system_brake': (number(raw.get('m_speed_mode')) or 0) < 0 and raw.get('handle') in {'cpilot', 'auto', 'system'},
                  'driver_brake': (number(raw.get('m_speed_mode_driver_fb')) or 0) < 0,
                  'left_turn': truth(raw.get('left_turnsignal_on')), 'right_turn': truth(raw.get('right_turnsignal_on')),
-                 'object': OBJECTS.get(raw.get('goal_obj_type')), 'light_color': light_color,
+                 'object': ({**OBJECTS, 'Vehicle': 'автомобиль'}).get(raw.get('goal_obj_type')), 'light_color': light_color,
                  'light_status': raw.get('m_trafficlight_status'), 'route': row.get('route') or None,
-                 'controller': row.get('controller')}
+                 'controller': row.get('controller'), 'goal_speed': number(raw.get('goal_speed')),
+                 'object_type': raw.get('goal_obj_type'), 'mode': row.get('mode'),
+                 'reverser': raw.get('course_reverser_pos'), 'pedal': truth(raw.get('is_safety_pedal_turned_on_fb')),
+                 'horn': truth(raw.get('is_call_turned_on_fb')), 'skid': truth(raw.get('as_is_skid')),
+                 'feedback': {key: truth(raw.get(key)) for key in BRAKES},
+                 'reactions': {key: {'ActuationAct': 2, 'WarningAct': 1, 'Brake': 2, 'No': 0}.get(raw.get(field))
+                               for key, field in [('danger', 'm_danger_obj_act'), ('trafficlight', 'm_trafficlight_act'), ('speedlimit', 'm_speed_limit_act')]},
+                 'system_action': command_action(raw.get('m_speed_mode'), raw.get('handle') in {'cpilot', 'auto', 'system'}),
+                 'driver_action': command_action(raw.get('m_speed_mode_driver_fb')), 'limit': None}
+
         key = (frame['event'], frame['warning'], frame['braking'], frame['system_brake'], frame['driver_brake'], frame['object'])
         if key != previous and (row['event'] in {'Brake', 'Warn', 'OverSpeed'} or warning or braking or frame['system_brake'] or frame['driver_brake'] or frame['object']):
             tags = [row['event'] if row['event'] != 'Track' else 'Изменение состояния']
@@ -65,9 +74,89 @@ def build_reconstruction(rows, episode):
         bounds = {'min_x': min(xs), 'max_x': max(xs), 'min_y': min(ys), 'max_y': max(ys)}
     else:
         bounds = None
-    return {'episode': {'id': episode['id'], 'start': episode['start'], 'end': episode['end']},
+    paths = prepare_paths(frames)
+    over = prepare_limits(frames)
+    return {'paths': paths, 'over': over, 'gaps': [{'start': a['t'], 'end': b['t']} for a, b in zip(frames, frames[1:]) if b['t'] - a['t'] > 10000], 'episode': {'id': episode['id'], 'start': episode['start'], 'end': episode['end']},
             'frames': frames, 'events': events, 'bounds': bounds,
             'coverage': {'records': len(frames), 'gps_records': len(valid)},
-            'notes': ['Траектория построена по записанным GPS-координатам, без карты местности.',
-                      'Положение обнаруженного объекта не записано: значок показан отдельно от траектории.',
+            'notes': ['Рельсы и размеры вагона схематичны. Кривая пути сглажена по GPS; движение привязано к датчикам скорости, если они записаны.',
+                      'Положение объектов и зона реакции условные: расстояния до объектов в журнале нет.',
                       'При паузе более 10 с линия и плавное перемещение прерываются. Цвет светофора показан только при явно записанном сигнале.']}
+
+
+def command_action(value, controlled=True):
+    n = number(value)
+    if n is None:
+        return None
+    if not controlled:
+        return 'inactive'
+    return 'brake' if n < 0 else 'traction' if n > 0 else 'neutral'
+
+
+def prepare_paths(frames):
+    """Continuous GPS segments; sensor progress mapped onto a smoothed curve.
+
+    Missing GPS, a data gap or changed localization reliability starts a new
+    segment. Source coordinates are never replaced by visual smoothing.
+    """
+    groups = []
+    previous = None
+    for index, frame in enumerate(frames):
+        frame['path_segment'], frame['s'] = None, None
+        if frame['position'] is None:
+            previous = None
+            continue
+        if previous is None or frame['t'] - previous['t'] > 10000 or frame['localization'] != previous['localization']:
+            groups.append([])
+        groups[-1].append((index, frame))
+        previous = frame
+    paths = []
+    for segment, group in enumerate(groups):
+        raw = [f['position'] for _, f in group]
+        # Three-point smoothing preserves the two anchors and does not change
+        # recorded GPS fields. Single/stationary frames work without a path.
+        points = [raw[0]] + [[sum(raw[j][axis] for j in range(i - 1, i + 2)) / 3 for axis in (0, 1)] for i in range(1, len(raw) - 1)] + ([raw[-1]] if len(raw) > 1 else [])
+        acc = [0.0]
+        for a, b in zip(points, points[1:]):
+            acc.append(acc[-1] + math.dist(a, b))
+        progress = [0.0]
+        complete = all(f['speed'] is not None and f['speed'] >= 0 for _, f in group)
+        for (_, a), (_, b) in zip(group, group[1:]):
+            speed = ((a['speed'] or 0) + (b['speed'] or 0)) / 2 / 3.6
+            progress.append(progress[-1] + speed * max(0, b['t'] - a['t']) / 1000)
+        sensor = complete and len(group) > 1
+        for i, (_, f) in enumerate(group):
+            f['path_segment'] = segment
+            f['s'] = (progress[i] / progress[-1] * acc[-1] if progress[-1] else 0) if sensor else acc[i]
+        paths.append({'points': points, 'acc': acc, 'length': acc[-1], 'motion': 'sensors' if sensor else 'gps', 'reliable': group[0][1]['localization'] is not False})
+    return paths
+
+
+def prepare_limits(frames):
+    """Stable object-free goal speeds and sustained >1 km/h overspeed."""
+    allowed = {5, 7, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
+    groups = []
+    for frame in frames:
+        limit = frame['goal_speed']
+        if limit not in allowed or frame['object_type'] != 'Unknown' or frame['reactions']['danger'] not in {None, 0} or frame['reactions']['trafficlight'] not in {None, 0}:
+            groups.append([])
+            continue
+        if not groups or not groups[-1] or groups[-1][-1]['goal_speed'] != limit or frame['t'] - groups[-1][-1]['t'] > 10000:
+            groups.append([])
+        groups[-1].append(frame)
+    for group in groups:
+        if group and group[-1]['t'] - group[0]['t'] >= 1000:
+            for frame in group:
+                frame['limit'] = frame['goal_speed']
+    over, group = [], []
+    def finish():
+        if group and group[-1]['t'] - group[0]['t'] >= 1000:
+            over.append({'start': group[0]['t'], 'end': group[-1]['t'], 'limit': group[0]['limit']})
+    for frame in frames:
+        active = frame['limit'] is not None and frame['speed'] is not None and frame['speed'] > frame['limit'] + 1
+        if group and (not active or frame['limit'] != group[-1]['limit'] or frame['t'] - group[-1]['t'] > 10000):
+            finish(); group = []
+        if active:
+            group.append(frame)
+    finish()
+    return over
