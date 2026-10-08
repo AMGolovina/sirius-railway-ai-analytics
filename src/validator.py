@@ -3,7 +3,8 @@ import re
 
 TIMES = re.compile(r'\b\d{2}:\d{2}:\d{2}\b')
 NUMBERS = re.compile(r'(?<![\w])\d+(?:[.,]\d+)?')
-SECTION_NAMES = {1: 'Что зарегистрировала система', 2: 'Предупреждения водителю', 3: 'Типы торможения', 4: 'Изменение параметров', 5: 'Наблюдаемый результат', 6: 'Ограничения анализа'}
+SECTION_NAMES = {1: 'Что зарегистрировала система и в какой момент', 2: 'Какие предупреждения были зафиксированы', 3: 'Какие типы торможения применялись',
+                 4: 'Как менялись скорость и другие параметры до, во время и после события', 5: 'Чем завершился эпизод', 6: 'Каких сведений не хватает'}
 
 
 def validate(report, fact_set):
@@ -71,7 +72,7 @@ def validate(report, fact_set):
             error(where, 'R3', 'Действие водителя не подтверждено')
         if 'педаль безопасности' in text.lower() and 'педаль безопасности' not in permissions['driver']:
             error(where, 'R3', 'Действие с педалью не подтверждено')
-        if re.search(r'останов|вагон стоит', text, re.I) and not any(f['kind'] in {'speed', 'outcome'} and 0 in f.get('numbers', []) for f in cited):
+        if re.search(r'останов|вагон стоит', text, re.I) and not any(f['kind'] in {'speed', 'outcome', 'stop'} and 0 in f.get('numbers', []) for f in cited):
             error(where, 'R3', 'Остановка не подтверждена скоростью датчиков')
         numbers = [float(n.replace(',', '.')) for n in NUMBERS.findall(TIMES.sub('', text))]
         allowed = {n for f in cited for n in f.get('numbers', [])}

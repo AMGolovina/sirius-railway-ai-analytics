@@ -19,7 +19,6 @@ from src.prepare import MOSCOW, load_project, load_csv
 from src.parser import write_records_csv
 from src.ai import AIError, connection_status, load_config, rule_report
 from src.facts import extract, RULES_VERSION
-from src.reconstruction import build_reconstruction
 from src.ai_jobs import AIJobs
 
 ROOT = Path(__file__).resolve().parent
@@ -187,18 +186,6 @@ class Dashboard:
             limitations.append('В окне есть разрывы записей более 10 с; непрерывность наблюдений не подтверждена.')
         return path, {'records': len(records), 'times': {r['id']: r['t'] for r in selected_rows}, 'limitations': limitations}
 
-    def reconstruction(self, params):
-        d, episode = self.ai_episode(params)
-        lo = bisect.bisect_left(d['times'], episode['start'])
-        hi = bisect.bisect_right(d['times'], episode['end']) if episode.get('include_end', True) else bisect.bisect_left(d['times'], episode['end'])
-        result = build_reconstruction(d['rows'][lo:hi], episode)
-        report = self.ai_result(params).get('report', {})
-        result['moments'] = [{'t': item['time_ms'], 'label': item['text'], 'facts': item.get('facts', [])}
-                             for item in report.get('observations', []) if episode['start'] <= item['time_ms'] and (item['time_ms'] <= episode['end'] if episode.get('include_end', True) else item['time_ms'] < episode['end'])]
-        if not result['moments']:
-            result['moments'] = result['events']
-        return result
-
     def ai_input(self, params):
         d, episode = self.ai_episode(params)
         path, _ = self.prepare_ai_csv(d['id'], episode, self.ai_config)
@@ -274,8 +261,6 @@ def make_handler(dashboard):
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query, keep_blank_values=True)
             try:
-                if parsed.path == "/api/reconstruction":
-                    return self.send_json(dashboard.reconstruction(params))
                 if parsed.path == "/api/catalog":
                     return self.send_json(dashboard.catalog())
                 if parsed.path == '/api/ai/status':
@@ -289,7 +274,7 @@ def make_handler(dashboard):
                 if parsed.path == "/api/export":
                     body, content_type, name = dashboard.export(params)
                     return self.send_body(body, content_type, attachment=name)
-                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/reconstruction.js": "reconstruction.js", "/reconstruction.css": "reconstruction.css"}
+                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js"}
                 if parsed.path in files:
                     path = ROOT / "static" / files[parsed.path]
                     return self.send_body(path.read_bytes(), (mimetypes.guess_type(path.name)[0] or "text/plain") + "; charset=utf-8")
