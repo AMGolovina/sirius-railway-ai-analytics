@@ -33,6 +33,7 @@ class DashboardTests(unittest.TestCase):
         self.params = {"trip": [self.trip]}
 
     def tearDown(self):
+        self.dashboard.ai.close()
         self.temp.cleanup()
 
     def test_packets_and_cross_file_deduplication(self):
@@ -54,10 +55,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(overview["gaps"][0]["seconds"], 15)
         self.assertEqual(self.dashboard.overview({**self.params, "types": [""]})["episodes"], [])
 
-    def test_future_ai_export_is_empty_and_traceable(self):
+    def test_pending_ai_export_is_empty_and_traceable(self):
         body, _, _ = self.dashboard.export({**self.params, "types": ["Brake"], "format": ["json"]})
         payload = json.loads(body)
-        self.assertFalse(payload["ai_enabled"])
+        self.assertTrue(payload["ai_enabled"])
         self.assertEqual(len(payload["items"]), 1)
         item = payload["items"][0]
         self.assertEqual(item["status"], "pending")
@@ -78,6 +79,59 @@ class DashboardTests(unittest.TestCase):
             self.dashboard.overview({**self.params, "start": ["2"], "end": ["1"]})
         with self.assertRaises(ValueError):
             self.dashboard.raw({**self.params, "record": ["-1"]})
+
+    def test_ai_input_is_real_csv_with_raw_fields_and_context(self):
+        episode = next(e for e in self.dashboard.datasets[self.trip]['episodes'] if e['type'] == 'Brake')
+        body = self.dashboard.ai_input({**self.params, 'episode': [str(episode['id'])]})
+        rows = list(csv.DictReader(io.StringIO(body.decode('utf-8-sig'))))
+        self.assertEqual(len(rows), 6)
+        braking = next(r for r in rows if r['event_type'] == 'Brake')
+        self.assertEqual(braking['m_speed_mode'], '-13')
+        self.assertEqual(braking['is_emergency_brake_fb'], 'false')
+        self.assertEqual(braking['source_event_index'], '0')
+        self.assertNotIn('events', braking)
+        self.assertTrue(list((self.root / 'data/processed/ai_inputs').glob('*.csv')))
+
+    def test_completed_ai_report_is_exported_and_persists(self):
+        from unittest.mock import patch
+        import time
+        episode = next(e for e in self.dashboard.datasets[self.trip]['episodes'] if e['type'] == 'Brake')
+        row_id = episode['firstRecord']
+        report = {'summary': '15:58:44: зарегистрировано торможение.', 'observations': [{'source_row_id': row_id, 'text': 'Команда −13'}], 'limitations': []}
+        with patch('src.ai_jobs.analyze_csv', return_value=report):
+            self.dashboard.ai_start({'trip': self.trip, 'episode': episode['id']})
+            for _ in range(100):
+                job = self.dashboard.ai.get(self.trip, episode['id'])
+                if job['status'] not in {'queued', 'running'}:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(job['status'], 'completed', job)
+        body, _, _ = self.dashboard.export({**self.params, 'format': ['json'], 'types': ['Brake']})
+        self.assertEqual(json.loads(body)['items'][0]['ai_summary'], report['summary'])
+        reloaded = Dashboard(self.root)
+        self.addCleanup(reloaded.ai.close)
+        self.assertEqual(reloaded.ai.get(self.trip, episode['id'])['status'], 'completed')
+
+    def test_model_failure_becomes_error_and_can_be_retried(self):
+        from unittest.mock import patch
+        from src.ai import AIError
+        import time
+        episode = self.dashboard.datasets[self.trip]['episodes'][0]
+        with patch('src.ai_jobs.analyze_csv', side_effect=AIError('Модель недоступна')):
+            first = self.dashboard.ai_start({'trip': self.trip, 'episode': episode['id']})
+            for _ in range(100):
+                job = self.dashboard.ai.get(self.trip, episode['id'])
+                if job['status'] == 'error':
+                    break
+                time.sleep(0.01)
+            self.assertEqual(job['status'], 'error')
+            second = self.dashboard.ai_start({'trip': self.trip, 'episode': episode['id']})
+            self.assertNotEqual(first['id'], second['id'])
+            # Wait before patching ends and before temporary storage is removed.
+            for _ in range(100):
+                if self.dashboard.ai.get(self.trip, episode['id'])['status'] == 'error':
+                    break
+                time.sleep(0.01)
 
 
 if __name__ == "__main__":

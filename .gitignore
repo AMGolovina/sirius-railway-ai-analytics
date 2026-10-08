@@ -2,3 +2,5 @@ __pycache__/
 *.py[cod]
 .DS_Store
 *.jsonseq
+data/processed/ai_inputs/
+data/processed/ai_reports/

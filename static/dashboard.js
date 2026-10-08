@@ -8,6 +8,8 @@ const stateNames = {Yield:'Уступает управление', Moving:'Дв�
 const fmt = new Intl.NumberFormat('ru-RU');
 const state = {catalog:null, trip:null, start:0, end:0, cursor:0, winStart:0, winEnd:0, overview:{episodes:[],gaps:[]}, rows:[], gaps:[], selected:null, page:0, request:0};
 const PAGE_SIZE = 8;
+const aiState = {ready:false, job:null, poll:null, resultRequest:0};
+const aiStatusNames = {pending:'Ожидает разбора', queued:'В очереди', running:'Генерация…', completed:'Разбор готов', error:'Ошибка · повторить'};
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function time(t, milliseconds=false) { const d = new Date(t + 10800000); return d.toISOString().slice(11, milliseconds ? 23 : 19); }
 function day(t) { return new Date(t + 10800000).toISOString().slice(0,10).split('-').reverse().join('.'); }
@@ -47,7 +49,7 @@ async function loadOverview() {
     $('countGap').textContent=fmt.format(overview.gaps.length);
     $('recordCount').textContent=fmt.format(overview.records)+' записей';
     $('episodeCount').textContent=fmt.format(overview.episodes.length)+' эпизодов';
-    $('aiListCount').textContent=fmt.format(overview.episodes.length)+' эпизодов · ожидают разбора';
+    $('aiListCount').textContent=fmt.format(overview.episodes.length)+' эпизодов · '+overview.episodes.filter(e=>e.status==='completed').length+' разборов готово';
     renderAIList(); drawOverview();
 }
 async function applyRange() {
@@ -72,6 +74,7 @@ async function navigate(t, episode=null) {
     $('cursorSlider').min=start; $('cursorSlider').max=end; $('cursorSlider').value=state.cursor;
     $('windowTitle').textContent=`Окно ${time(start)}–${time(end)}${episode ? ' · Эпизод №'+episode.id : ''}`;
     renderCursor(); renderAIList();
+    await refreshAIResult();
 }
 function moveCursor(t) {
     state.cursor=Math.round(Math.max(state.winStart,Math.min(t,state.winEnd)));
@@ -125,7 +128,7 @@ function renderEvidence() {
 function renderAIList() {
     const list=state.overview.episodes, pages=Math.max(1,Math.ceil(list.length/PAGE_SIZE));
     state.page=Math.max(0,Math.min(state.page,pages-1));
-    $('aiRows').innerHTML=list.length ? list.slice(state.page*PAGE_SIZE,(state.page+1)*PAGE_SIZE).map(e => `<tr data-id="${e.id}" tabindex="0" role="button" aria-label="Открыть эпизод ${e.id}" class="${state.selected && state.selected.id===e.id ? 'selected':''}"><td>№ ${e.id}</td><td>${time(e.start)}–${time(e.end)}</td><td><span style="color:${colors[e.type]}">●</span> ${escapeHtml(e.label)}</td><td>${badge('Ожидает ИИ-разбора','off')}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">Нет эпизодов для выбранных фильтров</td></tr>';
+    $('aiRows').innerHTML=list.length ? list.slice(state.page*PAGE_SIZE,(state.page+1)*PAGE_SIZE).map(e => `<tr data-id="${e.id}" tabindex="0" role="button" aria-label="Открыть эпизод ${e.id}" class="${state.selected && state.selected.id===e.id ? 'selected':''}"><td>№ ${e.id}</td><td>${time(e.start)}–${time(e.end)}</td><td><span style="color:${colors[e.type]}">●</span> ${escapeHtml(e.label)}</td><td>${badge(aiStatusNames[e.status] || 'Ожидает разбора',e.status==='completed'?'ok':e.status==='error'?'alert':'off')}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">Нет эпизодов для выбранных фильтров</td></tr>';
     $('pageLabel').textContent=`${state.page+1} / ${pages}`; $('pagePrev').disabled=state.page===0; $('pageNext').disabled=state.page>=pages-1;
 }
 function renderQuality() {
@@ -222,6 +225,67 @@ function drawAll() {
 function clickTime(event,id,start,end,left=34) {const rect=$(id).getBoundingClientRect();const width=rect.width-left-(id==='overview'?16:8);return start+Math.max(0,Math.min(1,(event.clientX-rect.left-left)/width))*(end-start);}
 async function openEpisode(e) {if(!e)return;state.page=Math.floor(state.overview.episodes.findIndex(item=>item.id===e.id)/PAGE_SIZE);await navigate(e.start,e);}
 function nearestEpisode(t,threshold=Infinity) {let best=null,distance=Infinity;for(const e of state.overview.episodes){const d=t<e.start?e.start-t:t>e.end?t-e.end:0;if(d<distance || (d===distance && e.type==='Brake')){distance=d;best=e;}}return distance<=threshold?best:null;}
+function updateAIButtons() {
+    const busy=['queued','running'].includes(aiState.job?.status);
+    $('generateAI').disabled=!state.selected || !aiState.ready || busy;
+    $('generateAI').textContent=busy?'Формируем разбор…':aiState.job?.status==='completed'?'Сформировать заново':'Сформировать ИИ-разбор';
+    $('downloadAIInput').disabled=!state.selected;
+}
+async function checkAI() {
+    $('checkAI').disabled=true;
+    try {
+        const data=await api('/api/ai/status');
+        aiState.ready=data.ready;
+        $('aiConnection').textContent=data.message;
+        $('aiConnection').className=data.ready?'connected':'disconnected';
+        $('aiModelBadge').textContent=data.model;
+        for(const [id,key] of [['aiTemperature','temperature'],['aiTopP','top_p'],['aiTopK','top_k'],['aiTokens','num_predict']])$(id).value=data.settings[key];
+    } catch(error) {aiState.ready=false;$('aiConnection').textContent=error.message;}
+    finally {$('checkAI').disabled=false;updateAIButtons();}
+}
+function renderAIReport() {
+    const job=aiState.job;
+    updateAIButtons();
+    if(!state.selected){$('aiReport').innerHTML='<p class="muted">Выберите эпизод по шкале или в списке для ИИ-разбора.</p>';return;}
+    let html=`<div class="ai-report-title">Эпизод № ${state.selected.id} · ${time(state.selected.start)}–${time(state.selected.end)}</div>`;
+    if(!job || job.status==='pending')html+='<p class="muted">Готов к разбору. Аналитик получит CSV с исходными параметрами и временным контекстом.</p>';
+    else if(job.status==='queued' || job.status==='running')html+=`<p class="ai-progress">${job.status==='queued'?'Эпизод в очереди.':'Qwen3 4B анализирует CSV…'} Можно продолжать работу с дашбордом.</p>`;
+    else if(job.status==='error')html+=`<p class="ai-error">${escapeHtml(job.error)}</p>`;
+    else if(job.status==='completed'){
+        const report=job.report;
+        html+=`<p class="ai-summary">${escapeHtml(report.summary)}</p><div class="ai-observations">`;
+        for(const item of report.observations)html+=`<button class="ai-observation" data-time="${item.time_ms}" data-record="${item.source_row_id}"><span class="ai-time">${time(item.time_ms,true)}</span><span>${escapeHtml(item.text)}<small>${escapeHtml(item.source_file)} · запись ${escapeHtml(item.source_record)}</small></span></button>`;
+        html+='</div><div class="ai-limitations"><b>Ограничения анализа</b><ul>'+report.limitations.map(item=>'<li>'+escapeHtml(item)+'</li>').join('')+'</ul></div>';
+        html+=`<p class="muted small">${escapeHtml(report.model)} · ${report.sampling.sent_rows} / ${report.sampling.total_rows} строк CSV · черновик модели</p>`;
+    }
+    $('aiReport').innerHTML=html;
+}
+async function refreshAIResult() {
+    if(aiState.poll){clearTimeout(aiState.poll);aiState.poll=null;}
+    const request=++aiState.resultRequest;
+    if(!state.selected){aiState.job=null;renderAIReport();return;}
+    const trip=state.trip.id, episode=state.selected.id;
+    const job=await api('/api/ai/result',query({episode}));
+    if(request!==aiState.resultRequest || state.trip.id!==trip || state.selected?.id!==episode)return;
+    aiState.job=job;
+    const entry=state.overview.episodes.find(e=>e.id===episode);
+    if(entry)entry.status=job.status;
+    renderAIReport();renderAIList();
+    $('aiListCount').textContent=fmt.format(state.overview.episodes.length)+' эпизодов · '+state.overview.episodes.filter(e=>e.status==='completed').length+' разборов готово';
+    if(['queued','running'].includes(job.status))aiState.poll=setTimeout(()=>refreshAIResult().catch(fail),1500);
+}
+async function generateAI() {
+    if(!state.selected)return;
+    for(const id of ['aiTemperature','aiTopP','aiTopK','aiTokens'])if(!$(id).reportValidity())return;
+    const trip=state.trip.id, episode=state.selected.id;
+    const settings={temperature:Number($('aiTemperature').value),top_p:Number($('aiTopP').value),top_k:Number($('aiTopK').value),num_predict:Number($('aiTokens').value)};
+    $('generateAI').disabled=true;
+    try {
+        const response=await fetch('/api/ai/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({trip,episode,settings,regenerate:aiState.job?.status==='completed'})});
+        const job=await response.json();if(!response.ok)throw Error(job.error);
+        if(state.trip.id===trip && state.selected?.id===episode){aiState.job=job;renderAIReport();await refreshAIResult();}
+    } catch(error){if(state.trip.id===trip && state.selected?.id===episode){aiState.job={status:'error',error:error.message};renderAIReport();}}
+}
 async function showRaw(id) {
     const data=await api('/api/raw',query({record:id}));
     $('modalTitle').textContent=`Исходная запись · ${data.ref.file}`;
@@ -238,7 +302,7 @@ async function init() {
     $('loco').addEventListener('change',safely(async()=>{populateTrips();await chooseTrip();}));
     $('trip').addEventListener('change',safely(chooseTrip));$('apply').addEventListener('click',safely(applyRange));
     $('reset').addEventListener('click',safely(chooseTrip));
-    document.querySelectorAll('.filter input').forEach(input=>input.addEventListener('change',safely(async()=>{state.page=0;await loadOverview();if(state.selected&&!types().includes(state.selected.type))state.selected=null;drawAll();})));
+    document.querySelectorAll('.filter input').forEach(input=>input.addEventListener('change',safely(async()=>{state.page=0;await loadOverview();if(state.selected&&!types().includes(state.selected.type))state.selected=null;drawAll();await refreshAIResult();})));
     $('windowSize').addEventListener('change',safely(()=>navigate(state.cursor,state.selected)));
     $('cursorSlider').addEventListener('input',e=>moveCursor(Number(e.target.value)));
     $('goCursor').addEventListener('click',safely(async()=>{const t=parseTime($('cursorInput').value);if(!Number.isFinite(t)||t<state.start||t>state.end)throw Error('Время курсора должно входить в выбранный диапазон.');await navigate(t,nearestEpisode(t,2000));announce();}));
@@ -251,10 +315,15 @@ async function init() {
     rowActivation($('aiRows'),id=>openEpisode(state.overview.episodes.find(e=>e.id===id)));
     rowActivation($('evidence'),async id=>{const r=state.rows.find(r=>r.id===id);if(r)moveCursor(r.t);await showRaw(id);});
     $('showRaw').addEventListener('click',safely(()=>showRaw(currentRecord().id)));
+    $('checkAI').addEventListener('click',safely(checkAI));
+    $('generateAI').addEventListener('click',safely(generateAI));
+    $('downloadAIInput').addEventListener('click',()=>{if(state.selected){const a=document.createElement('a');a.href='/api/ai/input?'+query({episode:state.selected.id});a.download='episode-input.csv';a.click();}});
+    $('aiReport').addEventListener('click',safely(async event=>{const button=event.target.closest('button[data-time]');if(button){await navigate(Number(button.dataset.time),state.selected);await showRaw(Number(button.dataset.record));}}));
     for(const format of ['Csv','Json'])$('export'+format).addEventListener('click',()=>{const a=document.createElement('a');a.href='/api/export?'+query({format:format.toLowerCase()});a.download='episodes-for-ai.'+format.toLowerCase();a.click();});
     $('reconstruction').addEventListener('click',()=>{$('modalTitle').textContent='Реконструкция поездки · этап 4';const p=document.createElement('p');p.textContent=`Здесь будет открыт модуль реконструкции выбранного эпизода. Подготовлен контекст перехода: вагон ${$('loco').value}, поездка ${state.trip.id}, время ${day(state.cursor)} ${time(state.cursor,true)} МСК. Этап 4 пока не подключён.`;const pre=document.createElement('pre');pre.textContent=JSON.stringify({trip:state.trip.id,cursor:state.cursor,episode:state.selected?.id ?? null,window:{start:state.winStart,end:state.winEnd}},null,2);$('modalContent').replaceChildren(p,pre);$('modal').showModal();});
     $('closeModal').addEventListener('click',()=>$('modal').close());
     new ResizeObserver(()=>{if(state.trip)drawAll();}).observe($('overview').parentElement);
     await chooseTrip();
+    await checkAI();
 }
 safely(init)();
