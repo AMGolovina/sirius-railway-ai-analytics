@@ -47,9 +47,23 @@ class ReconstructionMapTests(unittest.TestCase):
             self.fail(self.text(exception.value))
         return self.text(value)
 
+    def load_openlayers(self):
+        # The engine, geometries and renderer are real; only browser-only
+        # primitives and the drawing surface are supplied by this harness.
+        self.evaluate('var navigator={userAgent:""};var devicePixelRatio=1;'
+                      'var document={createElement:function(){return {};}};'
+                      'var TextEncoder=function(){};'
+                      'TextEncoder.prototype.encode=function(s){return new Uint8Array(Array.from(s).map(c=>c.charCodeAt(0)));};'
+                      'var TextDecoder=function(){};TextDecoder.prototype.decode=function(a){return String.fromCharCode(...a);};'
+                      'var CanvasPattern=function(){};var CanvasGradient=function(){};'
+                      'var createImageBitmap=function(c){return Promise.resolve(c);};')
+        self.evaluate((self.root / 'static/vendor/openlayers/ol.js').read_text())
+        self.evaluate('window.ol=ol;')
+
     def test_projection_geometry_rendering_and_missing_gps(self):
         self.evaluate('var window={}; var setTimeout=function(){return 1;}; var clearTimeout=function(){};'
                       'var AbortController=function(){this.signal={};this.abort=function(){};};')
+        self.load_openlayers()
         self.evaluate((self.root / 'static/reconstruction-map.js').read_text())
         result = self.evaluate((self.root / 'tests/reconstruction_map_checks.js').read_text())
         self.assertIn('Map tests passed', result)

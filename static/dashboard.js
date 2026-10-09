@@ -191,8 +191,8 @@ function domain(t,start,end,left,width) { return left+(t-start)/Math.max(1,end-s
 function drawOverview() {
     if(!state.trip) return;
     const {ctx,w,h}=context('overview'), left=16,right=w-16, width=right-left;
-    ctx.fillStyle='#eae7dc';ctx.fillRect(left,16,width,31);
-    for(const gap of state.overview.gaps) { ctx.fillStyle='#eae7dc'; const a=domain(Math.max(gap.start,state.start),state.start,state.end,left,width),b=domain(Math.min(gap.end,state.end),state.start,state.end,left,width);ctx.fillRect(a,16,Math.max(1,b-a),31); }
+    ctx.fillStyle='#f2f0e9';ctx.fillRect(left,16,width,31);
+    for(const gap of state.overview.gaps) { ctx.fillStyle='#f2f0e9'; const a=domain(Math.max(gap.start,state.start),state.start,state.end,left,width),b=domain(Math.min(gap.end,state.end),state.start,state.end,left,width);ctx.fillRect(a,16,Math.max(1,b-a),31); }
     for(const episode of (state.overview.marks || state.overview.episodes)) {
         const x=domain(Math.max(episode.start,state.start),state.start,state.end,left,width);
         ctx.fillStyle=colors[episode.type];ctx.globalAlpha=.75;ctx.fillRect(x,22,Math.max(2,domain(Math.min(episode.end,state.end),state.start,state.end,left,width)-x),19);ctx.globalAlpha=1;
@@ -205,8 +205,8 @@ function drawOverview() {
 function drawDetailTimeline() {
     const {ctx,w,h}=context('detailTimeline'),left=150,width=w-left-16;
     const categories=['Brake','Warn','OverSpeed','Gap'];
-    categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#514e48';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#eae7dc';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
-        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#eae7dc';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
+    categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#514e48';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#f2f0e9';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
+        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#f2f0e9';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
         else if(types().includes(type)) { for(const row of state.rows) if(row.event===type && row.t>=state.winStart && row.t<=state.winEnd) {ctx.fillStyle=colors[type];ctx.fillRect(domain(row.t,state.winStart,state.winEnd,left,width),y-7,3,14);} }
     });
     if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#514e480c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#514e48';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
@@ -219,8 +219,8 @@ function drawChart(id, series, min, max) {
     const {ctx,w,h}=context(id), left=52,width=w-left-8,top=10,bottom=h-26,height=bottom-top;
     const x=t=>domain(t,state.winStart,state.winEnd,left,width), y=v=>bottom-(v-min)/(max-min)*height;
     ctx.save();ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip();
-    if(state.selected) {ctx.fillStyle='#eae7dc';ctx.fillRect(x(state.selected.start),top,Math.max(2,x(state.selected.end)-x(state.selected.start)),height);}
-    for(const gap of state.gaps) {ctx.fillStyle='#eae7dc';ctx.fillRect(x(gap.start),top,x(gap.end)-x(gap.start),height);}
+    if(state.selected) {ctx.fillStyle='#f2f0e9';ctx.fillRect(x(state.selected.start),top,Math.max(2,x(state.selected.end)-x(state.selected.start)),height);}
+    for(const gap of state.gaps) {ctx.fillStyle='#f2f0e9';ctx.fillRect(x(gap.start),top,x(gap.end)-x(gap.start),height);}
     // Event marks are included on every parameter chart.
     for(const e of (state.overview.marks || state.overview.episodes)) if(e.start>=state.winStart && e.start<=state.winEnd) {ctx.fillStyle=colors[e.type];ctx.globalAlpha=.5;ctx.fillRect(x(e.start),top,3,7);ctx.globalAlpha=1;}
     if(id==='speedChart') {
@@ -237,14 +237,14 @@ function drawChart(id, series, min, max) {
             const row=state.rows[i], next=state.rows[i+1];
             if(next.t-row.t>10000)continue;
             // Bottom ribbons show observed control/mode and active brake feedback.
-            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#e85a4f80':row.controller==='driver'?'#eae7dc':'#eae7dc';
+            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#e85a4f80':row.controller==='driver'?'#f2f0e9':'#f2f0e9';
             ctx.fillRect(x(row.t),bottom-5,Math.max(1,x(next.t)-x(row.t)),5);
             if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#e85a4f70';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
         }
     }
     ctx.restore();
     const gridTicks=id==='commandChart'?6:id==='speedChart'?max/20:4;
-    for(let i=0;i<=gridTicks;i++) {const v=min+(max-min)*i/gridTicks;ctx.strokeStyle=v===0 && min<0?'#8e8d8a':'#eae7dc';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(left+width,y(v));ctx.stroke();if(id!=='commandChart'){ctx.fillStyle='#514e48';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(value(v,0),left-8,y(v)+4);}}
+    for(let i=0;i<=gridTicks;i++) {const v=min+(max-min)*i/gridTicks;ctx.strokeStyle=v===0 && min<0?'#8e8d8a':'#f2f0e9';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(left+width,y(v));ctx.stroke();if(id!=='commandChart'){ctx.fillStyle='#514e48';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(value(v,0),left-8,y(v)+4);}}
     if(id==='commandChart'){ctx.fillStyle='#514e48';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText('тяга',left-6,top+12);ctx.fillText('0',left-6,y(0)+4);ctx.fillText('торм.',left-6,bottom-4);}
     ctx.save();ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip();
     let hasData=false;
