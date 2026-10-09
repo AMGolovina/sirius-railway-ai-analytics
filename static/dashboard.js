@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const colors = {Brake:'#123c69', Warn:'#ac2b61', OverSpeed:'#123c69', Gap:'#ac2b61', Interval:'#123c69'};
+const colors = {Brake:'#514e48', Warn:'#e85a4f', OverSpeed:'#514e48', Gap:'#e85a4f', Interval:'#514e48'};
 const labels = {Brake:'Торможение', Warn:'Предупреждение', OverSpeed:'Превышение', Track:'Track', Gap:'Разрыв записей'};
 const objectNames = {Unknown:'Не установлен', Ped:'Пешеход', Pedestrian:'Пешеход', Car:'Автомобиль', TrafficLightSignal:'Светофор', SpeedLimit:'Ограничение скорости'};
 const stateNames = {Pilot_Ready:'Готов к движению', Start_Moving:'Начало движения', Yield:'Уступает управление', Moving:'Движение', Warn_Moving:'Предупреждение', Warn_Yield:'Уступает с предупреждением', cpilot:'Система', auto:'Система', driver:'Водитель', ProperlyWork:'Работает', Unavailable:'Недоступна', No:'Не активен', WarningAct:'Предупреждение', ActuationAct:'Торможение', Brake:'Торможение', Active:'Активен', Blinking:'Ожидание'};
@@ -179,49 +179,48 @@ function renderAIList() {
 }
 
 function canvasContext(id) {
-    const canvas=$(id), width=Math.max(100,canvas.getBoundingClientRect().width), height=Number(canvas.getAttribute('height'));
+    const canvas=$(id), rect=canvas.getBoundingClientRect(), width=Math.max(100,rect.width), height=Math.max(100,rect.height || canvasHeights[id]);
     const ratio=window.devicePixelRatio || 1;
-    canvas.style.height=height+'px'; canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
-    // Reset CSS height's logical attribute after scaling via data-height.
+    canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
     const ctx=canvas.getContext('2d'); ctx.setTransform(ratio,0,0,ratio,0,0); ctx.font='12px Helvetica, Arial, sans-serif';
     return {canvas,ctx,w:width,h:height};
 }
 const canvasHeights={overview:104,detailTimeline:150,speedChart:250,commandChart:200,warnChart:170,voltageChart:170};
-function context(id) { $(id).setAttribute('height',canvasHeights[id]); return canvasContext(id); }
+function context(id) { return canvasContext(id); }
 function domain(t,start,end,left,width) { return left+(t-start)/Math.max(1,end-start)*width; }
 function drawOverview() {
     if(!state.trip) return;
     const {ctx,w,h}=context('overview'), left=16,right=w-16, width=right-left;
-    ctx.fillStyle='#eee2dc';ctx.fillRect(left,16,width,31);
-    for(const gap of state.overview.gaps) { ctx.fillStyle='#eee2dc'; const a=domain(Math.max(gap.start,state.start),state.start,state.end,left,width),b=domain(Math.min(gap.end,state.end),state.start,state.end,left,width);ctx.fillRect(a,16,Math.max(1,b-a),31); }
+    ctx.fillStyle='#eae7dc';ctx.fillRect(left,16,width,31);
+    for(const gap of state.overview.gaps) { ctx.fillStyle='#eae7dc'; const a=domain(Math.max(gap.start,state.start),state.start,state.end,left,width),b=domain(Math.min(gap.end,state.end),state.start,state.end,left,width);ctx.fillRect(a,16,Math.max(1,b-a),31); }
     for(const episode of (state.overview.marks || state.overview.episodes)) {
         const x=domain(Math.max(episode.start,state.start),state.start,state.end,left,width);
         ctx.fillStyle=colors[episode.type];ctx.globalAlpha=.75;ctx.fillRect(x,22,Math.max(2,domain(Math.min(episode.end,state.end),state.start,state.end,left,width)-x),19);ctx.globalAlpha=1;
     }
     const a=domain(state.winStart,state.start,state.end,left,width),b=domain(state.winEnd,state.start,state.end,left,width);
-    ctx.strokeStyle='#123c69';ctx.lineWidth=1;ctx.strokeRect(a-2,13,Math.max(5,b-a+4),37);
-    ctx.fillStyle='#bab2b5'; for(let i=0;i<=8;i++) { const t=state.start+(state.end-state.start)*i/8;ctx.textAlign=i===0 ? 'left': i===8 ? 'right':'center';ctx.fillText(time(t).slice(0,5),left+width*i/8,68); }
-    ctx.textAlign='left';ctx.fillStyle='#bab2b5';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(`${day(state.start)} → ${day(state.end)}`,left,h-6);
+    ctx.strokeStyle='#514e48';ctx.lineWidth=1;ctx.strokeRect(a-2,13,Math.max(5,b-a+4),37);
+    ctx.fillStyle='#8e8d8a'; for(let i=0;i<=8;i++) { const t=state.start+(state.end-state.start)*i/8;ctx.textAlign=i===0 ? 'left': i===8 ? 'right':'center';ctx.fillText(time(t).slice(0,5),left+width*i/8,68); }
+    ctx.textAlign='left';ctx.fillStyle='#8e8d8a';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(`${day(state.start)} → ${day(state.end)}`,left,h-6);
 }
 function drawDetailTimeline() {
     const {ctx,w,h}=context('detailTimeline'),left=150,width=w-left-16;
     const categories=['Brake','Warn','OverSpeed','Gap'];
-    categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#123c69';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#eee2dc';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
-        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#fcf3ee';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
+    categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#514e48';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#eae7dc';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
+        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#eae7dc';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
         else if(types().includes(type)) { for(const row of state.rows) if(row.event===type && row.t>=state.winStart && row.t<=state.winEnd) {ctx.fillStyle=colors[type];ctx.fillRect(domain(row.t,state.winStart,state.winEnd,left,width),y-7,3,14);} }
     });
-    if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#123c690c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#123c69';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
+    if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#514e480c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#514e48';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
     axisTime(ctx,state.winStart,state.winEnd,left,width,h-5,5);
     drawCursor(ctx,domain(state.cursor,state.winStart,state.winEnd,left,width),4,118);
 }
-function axisTime(ctx,start,end,left,width,y,ticks=6) {ctx.fillStyle='#bab2b5';ctx.font='12px Helvetica, Arial, sans-serif';for(let i=0;i<=ticks;i++){ctx.textAlign=i===0?'left':i===ticks?'right':'center';ctx.fillText(time(start+(end-start)*i/ticks),left+width*i/ticks,y);}}
-function drawCursor(ctx,x,top,bottom) {ctx.strokeStyle='#123c69';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();}
+function axisTime(ctx,start,end,left,width,y,ticks=6) {ctx.fillStyle='#8e8d8a';ctx.font='12px Helvetica, Arial, sans-serif';for(let i=0;i<=ticks;i++){ctx.textAlign=i===0?'left':i===ticks?'right':'center';ctx.fillText(time(start+(end-start)*i/ticks),left+width*i/ticks,y);}}
+function drawCursor(ctx,x,top,bottom) {ctx.strokeStyle='#514e48';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();}
 function drawChart(id, series, min, max) {
     const {ctx,w,h}=context(id), left=52,width=w-left-8,top=10,bottom=h-26,height=bottom-top;
     const x=t=>domain(t,state.winStart,state.winEnd,left,width), y=v=>bottom-(v-min)/(max-min)*height;
     ctx.save();ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip();
-    if(state.selected) {ctx.fillStyle='#eee2dc';ctx.fillRect(x(state.selected.start),top,Math.max(2,x(state.selected.end)-x(state.selected.start)),height);}
-    for(const gap of state.gaps) {ctx.fillStyle='#eee2dc';ctx.fillRect(x(gap.start),top,x(gap.end)-x(gap.start),height);}
+    if(state.selected) {ctx.fillStyle='#eae7dc';ctx.fillRect(x(state.selected.start),top,Math.max(2,x(state.selected.end)-x(state.selected.start)),height);}
+    for(const gap of state.gaps) {ctx.fillStyle='#eae7dc';ctx.fillRect(x(gap.start),top,x(gap.end)-x(gap.start),height);}
     // Event marks are included on every parameter chart.
     for(const e of (state.overview.marks || state.overview.episodes)) if(e.start>=state.winStart && e.start<=state.winEnd) {ctx.fillStyle=colors[e.type];ctx.globalAlpha=.5;ctx.fillRect(x(e.start),top,3,7);ctx.globalAlpha=1;}
     if(id==='speedChart') {
@@ -229,7 +228,7 @@ function drawChart(id, series, min, max) {
         for(let i=0;i<state.rows.length-1;i++) {
             const row=state.rows[i], next=state.rows[i+1], st=speedStatus(row);
             if(next.t-row.t>10000 || (st!=='over' && st!=='near'))continue;
-            ctx.fillStyle=st==='over'?'#ac2b6130':'#bab2b526';
+            ctx.fillStyle=st==='over'?'#e85a4f30':'#8e8d8a26';
             ctx.fillRect(x(row.t),top,Math.max(1.5,x(next.t)-x(row.t)),height);
         }
     }
@@ -238,15 +237,15 @@ function drawChart(id, series, min, max) {
             const row=state.rows[i], next=state.rows[i+1];
             if(next.t-row.t>10000)continue;
             // Bottom ribbons show observed control/mode and active brake feedback.
-            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#ac2b6180':row.controller==='driver'?'#fcf3ee':'#fcf3ee';
+            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#e85a4f80':row.controller==='driver'?'#eae7dc':'#eae7dc';
             ctx.fillRect(x(row.t),bottom-5,Math.max(1,x(next.t)-x(row.t)),5);
-            if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#ac2b6170';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
+            if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#e85a4f70';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
         }
     }
     ctx.restore();
     const gridTicks=id==='commandChart'?6:id==='speedChart'?max/20:4;
-    for(let i=0;i<=gridTicks;i++) {const v=min+(max-min)*i/gridTicks;ctx.strokeStyle=v===0 && min<0?'#bab2b5':'#eee2dc';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(left+width,y(v));ctx.stroke();if(id!=='commandChart'){ctx.fillStyle='#123c69';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(value(v,0),left-8,y(v)+4);}}
-    if(id==='commandChart'){ctx.fillStyle='#123c69';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText('тяга',left-6,top+12);ctx.fillText('0',left-6,y(0)+4);ctx.fillText('торм.',left-6,bottom-4);}
+    for(let i=0;i<=gridTicks;i++) {const v=min+(max-min)*i/gridTicks;ctx.strokeStyle=v===0 && min<0?'#8e8d8a':'#eae7dc';ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(left+width,y(v));ctx.stroke();if(id!=='commandChart'){ctx.fillStyle='#514e48';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText(value(v,0),left-8,y(v)+4);}}
+    if(id==='commandChart'){ctx.fillStyle='#514e48';ctx.textAlign='right';ctx.font='12px Helvetica, Arial, sans-serif';ctx.fillText('тяга',left-6,top+12);ctx.fillText('0',left-6,y(0)+4);ctx.fillText('торм.',left-6,bottom-4);}
     ctx.save();ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip();
     let hasData=false;
     for(const item of series) {
@@ -267,9 +266,9 @@ function drawChart(id, series, min, max) {
         if(v!=null && current && state.cursor-current.t<=10000) {ctx.beginPath();ctx.arc(x(state.cursor),y(v),3,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.stroke();}
     }
     drawCursor(ctx,x(state.cursor),top,bottom);ctx.restore();axisTime(ctx,state.winStart,state.winEnd,left,width,h-5,5);
-    if(!hasData){ctx.textAlign='center';ctx.fillStyle='#bab2b5';ctx.fillText('Параметр отсутствует в источнике',left+width/2,top+height/2);}
+    if(!hasData){ctx.textAlign='center';ctx.fillStyle='#8e8d8a';ctx.fillText('Параметр отсутствует в источнике',left+width/2,top+height/2);}
 }
-const SPEED_COLORS={over:'#ac2b61',near:'#bab2b5',ok:'#123c69',none:'#123c69'};
+const SPEED_COLORS={over:'#e85a4f',near:'#8e8d8a',ok:'#514e48',none:'#514e48'};
 const SPEED_GETTERS={wagon:r=>sensorSpeed(r),s1:r=>r.sensor1,s2:r=>r.sensor2,s3:r=>r.sensor3};
 function speedOf(r) { return SPEED_GETTERS[state.speedMode](r); }
 function speedStatus(r) {
@@ -282,12 +281,12 @@ function drawAll() {
     drawOverview();drawDetailTimeline();
     const speeds=state.rows.flatMap(r=>[r.goalSpeed,speedOf(r)]).filter(v=>v!=null);
     const maxSpeed=Math.max(60,Math.ceil(speeds.reduce((a,b)=>Math.max(a,b),0)/20)*20);
-    drawChart('speedChart',[{color:SPEED_COLORS.none,get:speedOf,status:true},{color:'#123c69',get:r=>r.goalSpeed,dashed:true},{color:'#bab2b5',get:r=>r.event==='Track'?r.speed:null,points:true}],0,maxSpeed);
-    drawChart('commandChart',[{color:'#123c69',get:r=>r.system},{color:'#ac2b61',get:r=>r.driver}],-15,15);
+    drawChart('speedChart',[{color:SPEED_COLORS.none,get:speedOf,status:true},{color:'#514e48',get:r=>r.goalSpeed,dashed:true},{color:'#8e8d8a',get:r=>r.event==='Track'?r.speed:null,points:true}],0,maxSpeed);
+    drawChart('commandChart',[{color:'#514e48',get:r=>r.system},{color:'#e85a4f',get:r=>r.driver}],-15,15);
     const warns=state.rows.map(r=>r.warn).filter(v=>v!=null);
     const volts=state.rows.map(r=>r.voltage).filter(v=>v!=null);
-    drawChart('voltageChart',[{color:'#123c69',get:r=>r.voltage}],0,Math.max(200,Math.ceil(volts.reduce((a,b)=>Math.max(a,b),0)/200)*200));
-    drawChart('warnChart',[{color:'#ac2b61',get:r=>r.warn}],0,Math.max(10,Math.ceil(warns.reduce((a,b)=>Math.max(a,b),0)/50)*50));
+    drawChart('voltageChart',[{color:'#514e48',get:r=>r.voltage}],0,Math.max(200,Math.ceil(volts.reduce((a,b)=>Math.max(a,b),0)/200)*200));
+    drawChart('warnChart',[{color:'#e85a4f',get:r=>r.warn}],0,Math.max(10,Math.ceil(warns.reduce((a,b)=>Math.max(a,b),0)/50)*50));
 }
 function clickTime(event,id,start,end,left=52) {const rect=$(id).getBoundingClientRect();const width=rect.width-left-(id==='overview'?16:8);return start+Math.max(0,Math.min(1,(event.clientX-rect.left-left)/width))*(end-start);}
 async function openEpisode(e) {if(!e){await navigate(state.cursor);return;}state.page=Math.floor(state.overview.episodes.findIndex(item=>item.id===e.id)/PAGE_SIZE);await navigate(e.start,e);}
