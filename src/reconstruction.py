@@ -78,6 +78,7 @@ def build_reconstruction(rows, episode):
     over = prepare_limits(frames)
     return {'paths': paths, 'over': over, 'gaps': [{'start': a['t'], 'end': b['t']} for a, b in zip(frames, frames[1:]) if b['t'] - a['t'] > 10000], 'episode': {'id': episode['id'], 'start': episode['start'], 'end': episode['end']},
             'frames': frames, 'events': events, 'bounds': bounds,
+            'map_origin': {'lat': valid[0]['lat'], 'lon': valid[0]['lon']} if valid else None,
             'coverage': {'records': len(frames), 'gps_records': len(valid)},
             'notes': ['Рельсы и размеры вагона схематичны. Кривая пути сглажена по GPS; движение привязано к датчикам скорости, если они записаны.',
                       'Положение объектов и зона реакции условные: расстояния до объектов в журнале нет.',

@@ -21,6 +21,20 @@ class ReconstructionTests(unittest.TestCase):
         self.assertEqual(result['frames'][0]['position'],[0,0])
         self.assertAlmostEqual(result['frames'][1]['position'][1],11.132,places=3)
 
+    def test_map_origin_matches_reconstruction_projection(self):
+        rows = [self.row(0), self.row(1, latitude=59.926138, longitude=30.428257),
+                self.row(2, latitude=59.927138, longitude=30.430257)]
+        result = build_reconstruction(rows, {'id': 1, 'start': rows[0]['t'], 'end': rows[-1]['t']})
+        self.assertEqual(result['map_origin'], {'lat': 59.926138, 'lon': 30.428257})
+        self.assertEqual(result['frames'][1]['position'], [0, 0])
+        self.assertAlmostEqual(result['frames'][2]['position'][1], 111.32, places=5)
+        self.assertIsNone(result['frames'][0]['position'])
+
+    def test_map_origin_is_absent_without_gps(self):
+        row = self.row(0)
+        result = build_reconstruction([row], {'id': 1, 'start': row['t'], 'end': row['t']})
+        self.assertIsNone(result['map_origin'])
+
     def test_unknown_signals_are_not_red_or_fake_coordinates(self):
         row=self.row(0,m_danger_obj_status='ProperlyWork',m_trafficlight_status='ProperlyWork')
         frame=build_reconstruction([row],{'id':1,'start':row['t'],'end':row['t']})['frames'][0]

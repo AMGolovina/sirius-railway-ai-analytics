@@ -289,7 +289,7 @@ def make_handler(dashboard):
                 if parsed.path == "/api/export":
                     body, content_type, name = dashboard.export(params)
                     return self.send_body(body, content_type, attachment=name)
-                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/reconstruction.js": "reconstruction.js", "/reconstruction.css": "reconstruction.css"}
+                files = {"/": "index.html", "/index.html": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/reconstruction.js": "reconstruction.js", "/reconstruction-map.js": "reconstruction-map.js", "/reconstruction.css": "reconstruction.css"}
                 if parsed.path in files:
                     path = ROOT / "static" / files[parsed.path]
                     return self.send_body(path.read_bytes(), (mimetypes.guess_type(path.name)[0] or "text/plain") + "; charset=utf-8")

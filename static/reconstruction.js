@@ -10,6 +10,13 @@ window.Reconstruction = (() => {
     const lerp=(a,b,k)=>a+(b-a)*k;
     const palette={rail:'#514e48',sleeper:'#eae7dc',system:'#514e48',driver:'#e85a4f',moving:'#514e48',crit:'#e85a4f',ink:'#514e48'};
     let data=null,cursor=0,playing=false,animation=null,lastTick=0,request=0,sourceCallback=null,options={},tween=null,scale=6,head=null,lastFrame=-2;
+    let mapLayer=null;
+    function updateMapStatus(){
+        if(!mapLayer)return;
+        const enabled=el('reconstructionMapEnabled').checked;
+        el('reconstructionMapStatus').textContent=!enabled?'Карта скрыта':!current()?.position?'Карта недоступна: нет GPS в этом моменте':mapLayer.message;
+        el('reconstructionMapRetry').hidden=mapLayer.status!=='error' || !el('reconstructionMapEnabled').checked;
+    }
     function index(t=cursor){let lo=0,hi=data.frames.length;while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=t)lo=mid+1;else hi=mid;}return lo-1;}
     const current=()=>data&&index()>=0?data.frames[index()]:null;
     function stop(){playing=false;tween=null;if(animation)cancelAnimationFrame(animation);animation=null;el('reconstructionPlay').textContent='▶ Старт';}
@@ -45,7 +52,7 @@ window.Reconstruction = (() => {
         const{ctx,w,h}=context('reconstructionCanvas');ctx.fillStyle='#eae7dc';ctx.fillRect(0,0,w,h);
         const frame=current();if(!frame){ctx.fillStyle='#514e48';ctx.fillText(data?.frames.length?'До выбранного момента нет записи':'Нет записей для реконструкции',20,h/2);return;}
         let path=frame.path_segment==null?null:data.paths[frame.path_segment],s=progress(frame),schematic=false;
-        if(!path||path.length<.1){schematic=true;path={points:[[0,-160],[0,180]],acc:[0,340],length:340};s=160;}
+        if(!path||path.length<.1){schematic=true;const anchor=frame.position || [0,0];path={points:[[anchor[0],anchor[1]-160],[anchor[0],anchor[1]+180]],acc:[0,340],length:340};s=160;}
         const desired=heading(path,s);if(head==null||!dt)head=desired;else{const delta=Math.atan2(Math.sin(desired-head),Math.cos(desired-head));head+=delta*Math.min(1,dt*5);}
         const center=point(path,s),a=Math.PI/2-head;
         const w2s=p=>{const dx=p[0]-center[0],dy=p[1]-center[1];return[w/2+(dx*Math.cos(a)-dy*Math.sin(a))*scale,h*.68-(dx*Math.sin(a)+dy*Math.cos(a))*scale];};
@@ -53,7 +60,12 @@ window.Reconstruction = (() => {
         // Keep the vehicle rigid even when a short/noisy GPS curve doubles back.
         const bodyTo=(distance,side=0)=>w2s([center[0]+Math.cos(head)*distance-Math.sin(head)*side,center[1]+Math.sin(head)*distance+Math.cos(head)*side]);
         const visible=Math.hypot(w,h)/scale,low=Math.max(0,s-visible),high=Math.min(path.length,s+visible);
-        ctx.strokeStyle='#eae7dc';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<w;x+=40){ctx.moveTo(x,0);ctx.lineTo(x,h);}for(let y=0;y<h;y+=40){ctx.moveTo(0,y);ctx.lineTo(w,y);}ctx.stroke();
+        if(mapLayer && frame.position && el('reconstructionMapEnabled').checked){
+            mapLayer.ensure(center,visible);
+            mapLayer.draw(ctx,w2s,center,visible,scale,w,h);
+        }
+        updateMapStatus();
+        ctx.strokeStyle='#8e8d8a0a';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<w;x+=40){ctx.moveTo(x,0);ctx.lineTo(x,h);}for(let y=0;y<h;y+=40){ctx.moveTo(0,y);ctx.lineTo(w,y);}ctx.stroke();
         const line=(start,end,side,color,width)=>{if(end<=start)return;ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();for(let d=start;d<end;d+=1.5){const p=to(d,side);if(d===start)ctx.moveTo(...p);else ctx.lineTo(...p);}ctx.lineTo(...to(end,side));ctx.stroke();};
         for(let d=Math.floor(low/2)*2;d<=high;d+=2){ctx.strokeStyle=palette.sleeper;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...to(d,-1.35));ctx.lineTo(...to(d,1.35));ctx.stroke();}
         line(low,s,0,'#8e8d8a',9);
@@ -136,18 +148,18 @@ window.Reconstruction = (() => {
     function snapshot(){
         if(!data)return;const map=el('reconstructionCanvas'),timeline=el('reconstructionTimeline'),w=map.clientWidth,side=340,height=Math.max(850,map.clientHeight+timeline.clientHeight+100);
         const canvas=document.createElement('canvas');canvas.width=w+side+48;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#eae7dc';ctx.fillRect(0,0,canvas.width,height);ctx.font='bold 20px Helvetica, Arial';ctx.fillStyle=palette.ink;ctx.fillText('2D-реконструкция · '+clock(cursor)+' МСК',20,34);ctx.drawImage(map,20,58,w,map.clientHeight);ctx.drawImage(timeline,20,map.clientHeight+80,w,timeline.clientHeight);
-        ctx.font='12px Helvetica, Arial';let y=62;const texts=[el('reconstructionInfo').textContent,...[...el('reconstructionTelemetry').querySelectorAll('.recon-state-section,.recon-state-row,.recon-speed-row,.recon-brake-flags')].map(e=>e.matches('.recon-state-section')?e.textContent:[...e.children].map(c=>c.textContent.trim()).filter(Boolean).join(' · ')),...data.moments.map(m=>clock(m.t)+' · '+m.label)];
+        ctx.font='12px Helvetica, Arial';let y=62;const texts=[el('reconstructionInfo').textContent,'© OpenStreetMap contributors · '+(mapLayer?.message||'Без карты'),...[...el('reconstructionTelemetry').querySelectorAll('.section-label,.cell')].map(e=>e.matches('.section-label')?e.textContent:[...e.children].map(c=>c.textContent.trim()).filter(Boolean).join(' · ')),...data.moments.map(m=>clock(m.t)+' · '+m.label)];
         for(const text of texts){let line='';for(const word of text.split(/\s+/)){if(ctx.measureText(line+' '+word).width>side-20){ctx.fillText(line,w+38,y);y+=17;line=word;}else line+=(line?' ':'')+word;}ctx.fillText(line,w+38,y);y+=24;if(y>height-60)break;}ctx.fillStyle='#514e48';ctx.fillText('Положение объектов и геометрия рельсов условные.',20,height-22);
         canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='recon-'+clock(cursor).replaceAll(':','-')+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},'image/png');
     }
     async function open(url,start,onSource,settings={}){
-        stop();const version=++request;data=null;options=settings;sourceCallback=onSource;lastFrame=-2;head=null;
+        stop();mapLayer?.dispose();mapLayer=null;const version=++request;data=null;options=settings;sourceCallback=onSource;lastFrame=-2;head=null;
         el('reconstructionInfo').textContent='Подготавливаем реконструкцию…';el('reconstructionEvents').replaceChildren();el('reconstructionTelemetry').replaceChildren();el('reconstructionNotes').textContent='';
         el('reconstructionModal').querySelectorAll('button:not(#closeReconstruction),input,select').forEach(button=>button.disabled=true);
         if(!el('reconstructionModal').open)el('reconstructionModal').showModal();drawMap();
         try{
             const response=await fetch(url),result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось загрузить реконструкцию');if(version!==request)return;
-            data=result;data.moments=data.moments||data.events;cursor=Math.max(data.episode.start,Math.min(start,data.episode.end));
+            data=result;mapLayer=new ReconstructionMap.Layer(data.map_origin,()=>{if(version===request){updateMapStatus();drawMap();}});data.moments=data.moments||data.events;cursor=Math.max(data.episode.start,Math.min(start,data.episode.end));
             el('reconstructionInfo').textContent=clock(data.episode.start).slice(0,8)+' — '+clock(data.episode.end).slice(0,8)+' МСК · '+data.coverage.records+' записей · GPS: '+data.coverage.gps_records;
             el('reconstructionEvents').innerHTML=data.moments.map((m,i)=>`<button data-time="${m.t}"><span class="recon-moment-number">${i+1}</span><span><b>${clock(m.t).slice(0,8)}</b><span>${escape(m.label)}</span></span></button>`).join('')||'<p class="muted">В этом интервале нет моментов хроники.</p>';
             el('reconstructionNotes').textContent=data.notes.join(' ');el('reconstructionSlider').min=data.episode.start;el('reconstructionSlider').max=data.episode.end;
@@ -159,7 +171,9 @@ window.Reconstruction = (() => {
     }
     function episode(delta){if((delta<0&&!options.hasPrevious)||(delta>0&&!options.hasNext))return;stop();Promise.resolve(options.onEpisode?.(delta)).catch(error=>el('reconstructionInfo').textContent=error.message);}
     el('closeReconstruction').addEventListener('click',()=>el('reconstructionModal').close());
-    el('reconstructionModal').addEventListener('cancel',stop);el('reconstructionModal').addEventListener('close',()=>{stop();request++;});
+    el('reconstructionModal').addEventListener('cancel',stop);el('reconstructionModal').addEventListener('close',()=>{stop();mapLayer?.dispose();request++;});
+    el('reconstructionMapEnabled').addEventListener('change',()=>{updateMapStatus();if(data)drawMap();});
+    el('reconstructionMapRetry').addEventListener('click',()=>{mapLayer?.retry();if(data)drawMap();});
     el('reconstructionPlay').addEventListener('click',toggle);el('reconstructionSlider').addEventListener('input',e=>seek(e.target.value));
     el('reconstructionRewind').addEventListener('click',()=>seek(data.episode.start));el('reconstructionFirstEvent').addEventListener('click',()=>{if(data.moments.length)seek(data.moments[0].t,true);});
     el('reconstructionPreviousFrame').addEventListener('click',()=>step(-1));el('reconstructionNextFrame').addEventListener('click',()=>step(1));
