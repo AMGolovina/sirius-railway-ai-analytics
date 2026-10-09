@@ -36,13 +36,13 @@ function populateTrips() {
     $('trip').innerHTML = items.map(d => `<option value="${escapeHtml(d.id)}">${d.format === 'JSONSEQ' ? 'Журнал' : 'Фрагмент CSV'} · ${day(d.start)} · ${time(d.start)}–${time(d.end)}${day(d.start) !== day(d.end) ? ' (+1 день)' : ''}${d.format === 'CSV' ? ' · ' + escapeHtml((d.display_name || d.sources[0]).replace('move_detailed_7826_', '').replace('.csv', '')) : ''}</option>`).join('');
 }
 async function chooseTrip() {
+    stopEpisodePlayback();
     state.trip = state.catalog.datasets.find(d => d.id === $('trip').value);
     state.start=state.trip.start; state.end=state.trip.end; state.selected=null; state.page=0; aiState.job=null; renderAIReport();
     $('rangeStart').value=inputTime(state.start).slice(0,19); $('rangeEnd').value=inputTime(state.end).slice(0,19);
     announce();
     await loadOverview();
-    const first=state.overview.episodes.find(e => e.type === 'Brake') || state.overview.episodes[0];
-    await navigate(first ? first.start : state.start, first || null);
+    await navigate(state.start);
 }
 async function loadOverview() {
     const request=++state.request;
@@ -68,24 +68,59 @@ async function applyRange() {
 }
 let windowRequest=0;
 async function navigate(t, episode=null) {
+    stopEpisodePlayback();
     const clamped=Math.round(Math.max(state.start,Math.min(t,state.end)));
     const span=Number($('windowSize').value)*1000;
     let start=Math.max(state.start, clamped-span*.36), end=Math.min(state.end,start+span);
     start=Math.max(state.start,end-span);
+    if(episode){start=Math.max(state.start,episode.start);end=Math.min(state.end,episode.end);}
     const request=++windowRequest;
     const data=await api('/api/window',query({start,end}));
     if(request !== windowRequest) return;
-    state.cursor=clamped; state.selected=episode; state.winStart=start; state.winEnd=Math.max(end,start+1); state.rows=data.rows; state.gaps=data.gaps;
+    state.cursor=episode ? Math.max(start,Math.min(clamped,end)) : clamped; state.selected=episode; state.winStart=start; state.winEnd=Math.max(end,start+1); state.rows=data.rows; state.gaps=data.gaps;
     if(episode)state.page=Math.max(0,Math.floor(state.overview.episodes.findIndex(e=>e.id===episode.id)/PAGE_SIZE));
     $('cursorSlider').min=start; $('cursorSlider').max=end; $('cursorSlider').value=state.cursor;
     $('windowTitle').textContent=`Окно ${time(start)}–${time(end)}${episode ? ' · Эпизод №'+(episode.sequence || episode.id) : ''}`;
     renderCursor(); renderAIList();
+    updateEpisodeControls();
     await refreshAIResult();
 }
-function moveCursor(t) {
+function moveCursor(t, playback=false) {
+    if(!playback)stopEpisodePlayback();
     state.cursor=Math.round(Math.max(state.winStart,Math.min(t,state.winEnd)));
     renderCursor();
 }
+let episodeAnimation=null, episodeLastTick=0;
+function updateEpisodeControls(){
+    const selected=state.selected;
+    $('episodeAnalysis').hidden=!selected;
+    $('episodePlay').disabled=!selected || selected.end<=selected.start;
+    $('episodeReplay').disabled=!selected;
+    $('reconstruction').disabled=!selected;
+    $('openAI').disabled=!selected;
+    $('episodePlaybackStatus').textContent=selected ? `Эпизод № ${selected.sequence || selected.id} · ${time(selected.start)}–${time(selected.end)} МСК` : 'Выберите эпизод для воспроизведения';
+}
+function stopEpisodePlayback(){
+    if(episodeAnimation!==null)cancelAnimationFrame(episodeAnimation);
+    episodeAnimation=null;
+    $('episodePlay').textContent='▶ Воспроизвести';
+}
+function toggleEpisodePlayback(){
+    if(episodeAnimation!==null){stopEpisodePlayback();return;}
+    if(!state.selected || state.winEnd<=state.winStart)return;
+    if(state.cursor>=state.winEnd)moveCursor(state.winStart,true);
+    $('episodePlay').textContent='Ⅱ Пауза';
+    episodeLastTick=performance.now();
+    function tick(now){
+        const target=state.cursor+(now-episodeLastTick)*Number($('episodeRate').value);
+        episodeLastTick=now;
+        moveCursor(target,true);
+        if(target>=state.winEnd){stopEpisodePlayback();return;}
+        episodeAnimation=requestAnimationFrame(tick);
+    }
+    episodeAnimation=requestAnimationFrame(tick);
+}
+
 function currentRecord() {
     // Binary search: select the last observed state at or before the cursor.
     let lo=0, hi=state.rows.length;
@@ -253,7 +288,7 @@ function drawAll() {
     drawChart('warnChart',[{color:'#c68e9b',get:r=>r.warn}],0,Math.max(10,Math.ceil(warns.reduce((a,b)=>Math.max(a,b),0)/50)*50));
 }
 function clickTime(event,id,start,end,left=52) {const rect=$(id).getBoundingClientRect();const width=rect.width-left-(id==='overview'?16:8);return start+Math.max(0,Math.min(1,(event.clientX-rect.left-left)/width))*(end-start);}
-async function openEpisode(e) {if(!e)return;state.page=Math.floor(state.overview.episodes.findIndex(item=>item.id===e.id)/PAGE_SIZE);await navigate(e.start,e);}
+async function openEpisode(e) {if(!e){await navigate(state.cursor);return;}state.page=Math.floor(state.overview.episodes.findIndex(item=>item.id===e.id)/PAGE_SIZE);await navigate(e.start,e);}
 function nearestEpisode(t,threshold=Infinity) {let best=null,distance=Infinity;for(const e of state.overview.episodes){const d=t<e.start?e.start-t:t>e.end?t-e.end:0;if(d<distance || (d===distance && e.type==='Brake')){distance=d;best=e;}}return distance<=threshold?best:null;}
 function updateAIButtons() {
     const busy=['queued','running'].includes(aiState.job?.status);
@@ -356,7 +391,7 @@ async function init() {
     $('analysisView').addEventListener('change',safely(async()=>{state.page=0;await loadOverview();await openEpisode(state.overview.episodes[0]);}));
     $('uploadCsv').addEventListener('change',safely(async event=>{const file=event.target.files[0];if(!file)return;const response=await fetch('/api/upload?name='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':'text/csv'},body:file});const data=await response.json();if(!response.ok)throw Error(data.error);state.catalog=await api('/api/catalog');const trip=state.catalog.datasets.find(d=>d.id===data.trip);$('loco').innerHTML=[...new Set(state.catalog.datasets.flatMap(d=>d.loco))].map(l=>`<option>${escapeHtml(l)}</option>`).join('');$('loco').value=trip.loco[0];populateTrips();$('trip').value=trip.id;await chooseTrip();event.target.value='';}));
     $('reset').addEventListener('click',safely(chooseTrip));
-    document.querySelectorAll('.filter input').forEach(input=>input.addEventListener('change',safely(async()=>{state.page=0;await loadOverview();if(state.selected&&state.selected.type!=='Interval'&&!types().includes(state.selected.type))state.selected=null;drawAll();await refreshAIResult();})));
+    document.querySelectorAll('.filter input').forEach(input=>input.addEventListener('change',safely(async()=>{state.page=0;await loadOverview();if(state.selected&&!state.overview.episodes.some(e=>e.id===state.selected.id)){await navigate(state.cursor);return;}renderAIList();updateEpisodeControls();drawAll();await refreshAIResult();})));
     $('speedMode').addEventListener('click',e=>{const b=e.target.closest('button[data-mode]');if(!b)return;state.speedMode=b.dataset.mode;
         document.querySelectorAll('#speedMode button').forEach(x=>x.classList.toggle('active',x===b));if(state.trip)renderCursor();});
     $('windowSize').addEventListener('change',safely(()=>navigate(state.cursor,state.selected)));
@@ -367,14 +402,17 @@ async function init() {
     $('overview').addEventListener('click',safely(async e=>{const t=clickTime(e,'overview',state.start,state.end,16);const episode=nearestEpisode(t,(state.end-state.start)*.009);if(episode)await openEpisode(episode);else await navigate(t);}));
     $('previous').addEventListener('click',safely(async()=>{const e=[...state.overview.episodes].reverse().find(e=>e.start<state.cursor-1);await openEpisode(e);}));
     $('next').addEventListener('click',safely(async()=>{const e=state.overview.episodes.find(e=>e.start>state.cursor+1);await openEpisode(e);}));
+    $('episodePlay').addEventListener('click',toggleEpisodePlayback);
+    $('episodeReplay').addEventListener('click',()=>{stopEpisodePlayback();if(state.selected)moveCursor(state.winStart);});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEpisodePlayback();});
     $('episodeSelect').addEventListener('change',safely(()=>openEpisode(state.overview.episodes.find(e=>String(e.id)===$('episodeSelect').value))));
     $('checkAI').addEventListener('click',safely(checkAI));
     $('generateAI').addEventListener('click',safely(generateAI));
     $('downloadAIInput').addEventListener('click',()=>{if(state.selected){const a=document.createElement('a');a.href='/api/ai/input?'+query({episode:state.selected.id});a.download='episode-input.csv';a.click();}});
     $('aiReport').addEventListener('click',safely(async event=>{if(event.target.closest('.copy-report')){const text=aiState.job?.report?.summary||'';await navigator.clipboard?.writeText(text);event.target.textContent='Скопировано';setTimeout(()=>{event.target.textContent='Копировать';},1500);return;}const button=event.target.closest('[data-time]');if(button){await navigate(Number(button.dataset.time),state.selected);await showRaw(Number(button.dataset.record));}}));
     for(const format of ['Csv','Json'])$('export'+format).addEventListener('click',()=>{const a=document.createElement('a');a.href='/api/export?'+query({format:format.toLowerCase()});a.download='episodes-for-ai.'+format.toLowerCase();a.click();});
-    $('reconstruction').addEventListener('click',safely(()=>openReconstruction()));
-    $('openAI').addEventListener('click',()=>{renderAIReport();$('aiModal').showModal();});
+    $('reconstruction').addEventListener('click',safely(()=>{stopEpisodePlayback();return openReconstruction();}));
+    $('openAI').addEventListener('click',()=>{stopEpisodePlayback();renderAIReport();$('aiModal').showModal();});
     $('closeAI').addEventListener('click',()=>$('aiModal').close());
     $('closeModal').addEventListener('click',()=>$('modal').close());
     new ResizeObserver(()=>{if(state.trip)drawAll();}).observe($('overview').parentElement);
