@@ -207,7 +207,7 @@ function drawDetailTimeline() {
     const {ctx,w,h}=context('detailTimeline'),left=150,width=w-left-16;
     const categories=['Brake','Warn','OverSpeed','Gap'];
     categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#123c69';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#eee2dc';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
-        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#f5e1d8';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
+        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#fcf3ee';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
         else if(types().includes(type)) { for(const row of state.rows) if(row.event===type && row.t>=state.winStart && row.t<=state.winEnd) {ctx.fillStyle=colors[type];ctx.fillRect(domain(row.t,state.winStart,state.winEnd,left,width),y-7,3,14);} }
     });
     if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#123c690c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#123c69';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
@@ -238,7 +238,7 @@ function drawChart(id, series, min, max) {
             const row=state.rows[i], next=state.rows[i+1];
             if(next.t-row.t>10000)continue;
             // Bottom ribbons show observed control/mode and active brake feedback.
-            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#ac2b6180':row.controller==='driver'?'#f5e1d8':'#f5e1d8';
+            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#ac2b6180':row.controller==='driver'?'#fcf3ee':'#fcf3ee';
             ctx.fillRect(x(row.t),bottom-5,Math.max(1,x(next.t)-x(row.t)),5);
             if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#ac2b6170';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
         }
@@ -317,7 +317,7 @@ function renderEpisodeChronicle() {
     const observations=report?.observations?.length ? report.observations : (report?.parts || []).flatMap(part=>part.observations || []);
     if(observations?.length){
         const stamp=text=>escapeHtml(text).replace(/\d{2}:\d{2}:\d{2}(?:–\d{2}:\d{2}:\d{2})?/g,m=>`<b class="ai-stamp">${m}</b>`);
-        target.innerHTML='<p class="ai-chronicle">'+observations.map(item=>`<button type="button" class="ai-moment" data-time="${Number(item.time_ms)}" title="Перейти к моменту на графиках">${stamp(item.text)}</button>`).join('; ')+'</p>';
+        target.innerHTML='<ol class="chronicle-timeline">'+observations.map(item=>`<li><button type="button" class="chronicle-moment" data-time="${Number(item.time_ms)}" title="Перейти к моменту на графиках"><time class="chronicle-time">${Number.isFinite(Number(item.time_ms)) ? time(Number(item.time_ms)) : '—'}</time><span class="chronicle-text">${stamp(item.text)}</span></button></li>`).join('')+'</ol><p class="chronicle-hint">Нажмите на момент, чтобы перейти к нему на графиках.</p>';
         return;
     }
     const message=job?.empty?'В этом эпизоде нет записей.':job?.status==='error'?'Не удалось сформировать хронику. Повторите ИИ-разбор.':['queued','running'].includes(job?.status)?'Хроника формируется…':'Откройте ИИ-разбор, чтобы сформировать хронику эпизода.';

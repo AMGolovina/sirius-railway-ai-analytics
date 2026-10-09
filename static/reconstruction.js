@@ -8,7 +8,7 @@ window.Reconstruction = (() => {
     const clock=t=>new Date(t+10800000).toISOString().slice(11,23);
     const number=(v,d=1)=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:d});
     const lerp=(a,b,k)=>a+(b-a)*k;
-    const palette={rail:'#123c69',sleeper:'#f5e1d8',system:'#123c69',driver:'#ac2b61',moving:'#123c69',crit:'#ac2b61',ink:'#123c69'};
+    const palette={rail:'#123c69',sleeper:'#fcf3ee',system:'#123c69',driver:'#ac2b61',moving:'#123c69',crit:'#ac2b61',ink:'#123c69'};
     let data=null,cursor=0,playing=false,animation=null,lastTick=0,request=0,sourceCallback=null,options={},tween=null,scale=6,head=null,lastFrame=-2;
     function index(t=cursor){let lo=0,hi=data.frames.length;while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=t)lo=mid+1;else hi=mid;}return lo-1;}
     const current=()=>data&&index()>=0?data.frames[index()]:null;
@@ -57,7 +57,7 @@ window.Reconstruction = (() => {
         const line=(start,end,side,color,width)=>{if(end<=start)return;ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();for(let d=start;d<end;d+=1.5){const p=to(d,side);if(d===start)ctx.moveTo(...p);else ctx.lineTo(...p);}ctx.lineTo(...to(end,side));ctx.stroke();};
         for(let d=Math.floor(low/2)*2;d<=high;d+=2){ctx.strokeStyle=palette.sleeper;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...to(d,-1.35));ctx.lineTo(...to(d,1.35));ctx.stroke();}
         line(low,s,0,'#bab2b5',9);
-        for(const over of data.over){const ia=index(over.start),ib=index(over.end);if(ia>=0&&ib>=0&&data.frames[ia].path_segment===frame.path_segment&&data.frames[ib].path_segment===frame.path_segment)line(Math.max(low,data.frames[ia].s),Math.min(high,data.frames[ib].s),0,'#f5e1d8',10);}
+        for(const over of data.over){const ia=index(over.start),ib=index(over.end);if(ia>=0&&ib>=0&&data.frames[ia].path_segment===frame.path_segment&&data.frames[ib].path_segment===frame.path_segment)line(Math.max(low,data.frames[ia].s),Math.min(high,data.frames[ib].s),0,'#fcf3ee',10);}
         line(low,high,-.75,palette.rail,2);line(low,high,.75,palette.rail,2);
         data.moments.forEach((m,i)=>{const f=data.frames[index(m.t)];if(!f||f.path_segment==null||f.path_segment!==frame.path_segment)return;const p=to(f.s);if(p[1]<90||p[1]>h-30||p[0]<20||p[0]>w-20)return;ctx.strokeStyle=palette.system;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(...p);ctx.lineTo(p[0]-28,p[1]);ctx.stroke();ctx.beginPath();ctx.arc(p[0]-28,p[1],10,0,Math.PI*2);ctx.fillStyle=m.t<=cursor?palette.system:'#fff';ctx.fill();ctx.stroke();ctx.fillStyle=m.t<=cursor?'#fff':palette.system;ctx.textAlign='center';ctx.fillText(i+1,p[0]-28,p[1]+4);ctx.textAlign='left';});
         const danger=frame.reactions.danger,ahead=Math.max(8,Math.min(45,(frame.speed??0)/3.6*3,Math.max(8,(h*.68-110)/scale-15)));
