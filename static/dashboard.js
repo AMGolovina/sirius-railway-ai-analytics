@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const colors = {Brake:'#8c7bb5', Warn:'#c4a174', OverSpeed:'#79a9ab', Gap:'#c68e9b', Interval:'#8c7bb5'};
+const colors = {Brake:'#a68b43', Warn:'#c4a174', OverSpeed:'#79a9ab', Gap:'#c68e9b', Interval:'#a68b43'};
 const labels = {Brake:'Торможение', Warn:'Предупреждение', OverSpeed:'Превышение', Track:'Track', Gap:'Разрыв записей'};
 const objectNames = {Unknown:'Не установлен', Ped:'Пешеход', Pedestrian:'Пешеход', Car:'Автомобиль', TrafficLightSignal:'Светофор', SpeedLimit:'Ограничение скорости'};
 const stateNames = {Pilot_Ready:'Готов к движению', Start_Moving:'Начало движения', Yield:'Уступает управление', Moving:'Движение', Warn_Moving:'Предупреждение', Warn_Yield:'Уступает с предупреждением', cpilot:'Система', auto:'Система', driver:'Водитель', ProperlyWork:'Работает', Unavailable:'Недоступна', No:'Не активен', WarningAct:'Предупреждение', ActuationAct:'Торможение', Brake:'Торможение', Active:'Активен', Blinking:'Ожидание'};
@@ -43,7 +43,6 @@ async function chooseTrip() {
     await loadOverview();
     const first=state.overview.episodes.find(e => e.type === 'Brake') || state.overview.episodes[0];
     await navigate(first ? first.start : state.start, first || null);
-    renderQuality();
 }
 async function loadOverview() {
     const request=++state.request;
@@ -139,13 +138,7 @@ function renderAIList() {
     $('aiRows').innerHTML=list.length ? list.slice(state.page*PAGE_SIZE,(state.page+1)*PAGE_SIZE).map(e => `<tr data-id="${escapeHtml(e.id)}" tabindex="0" role="button" aria-label="Открыть эпизод ${e.sequence || e.id}" class="${state.selected && state.selected.id===e.id ? 'selected':''}"><td>№ ${e.sequence || e.id}</td><td>${time(e.start)}–${time(e.end)}</td><td><span style="color:${colors[e.type]}">●</span> ${escapeHtml(e.label)}</td><td>${badge(aiStatusNames[e.status] || 'Ожидает разбора',e.status==='completed'?'ok':e.status==='error'?'alert':'off')}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">Нет эпизодов для выбранных фильтров</td></tr>';
     $('pageLabel').textContent=`${state.page+1} / ${pages}`; $('pagePrev').disabled=state.page===0; $('pageNext').disabled=state.page>=pages-1;
 }
-function renderQuality() {
-    $('sourceLabel').textContent=`${state.trip.format} · ${state.trip.sources.length} файл(а)`;
-    $('qualityDetails').innerHTML='<p>'+state.trip.sources.map(escapeHtml).join('<br>')+'</p><ul>'+state.catalog.diagnostics.map(line => '<li>'+escapeHtml(line)+'</li>').join('')+'</ul><p>Пакеты events распакованы в отдельные события. Одинаковые записи из разных JSONSEQ исключены. Смена журнала — в 04:00 МСК. CSV остаются отдельными фрагментами; даты CSV читаются как MM/DD/YYYY согласно ISO-датам журнала. Эпизод — последовательность событий одного типа с промежутком не более 15 с для торможений и 2 с для остальных событий. Разрыв записей — промежуток более 10 с; он не доказывает неисправность. Счётчики торможений, предупреждений и превышений показывают количество записей, список — количество сгруппированных эпизодов.</p>';
-}
 
-// Canvas charts share an identical time domain and one cursor. No interpolation
-// is used for the displayed state; missing-data intervals stay explicitly shaded.
 function canvasContext(id) {
     const canvas=$(id), width=Math.max(100,canvas.getBoundingClientRect().width), height=Number(canvas.getAttribute('height'));
     const ratio=window.devicePixelRatio || 1;
@@ -178,7 +171,7 @@ function drawDetailTimeline() {
         if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#e7bfc6';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
         else if(types().includes(type)) { for(const row of state.rows) if(row.event===type && row.t>=state.winStart && row.t<=state.winEnd) {ctx.fillStyle=colors[type];ctx.fillRect(domain(row.t,state.winStart,state.winEnd,left,width),y-7,3,14);} }
     });
-    if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#8c7bb50c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#9d8bc6';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
+    if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#a68b430c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#bba260';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
     axisTime(ctx,state.winStart,state.winEnd,left,width,h-5,5);
     drawCursor(ctx,domain(state.cursor,state.winStart,state.winEnd,left,width),4,118);
 }
@@ -206,7 +199,7 @@ function drawChart(id, series, min, max) {
             const row=state.rows[i], next=state.rows[i+1];
             if(next.t-row.t>10000)continue;
             // Bottom ribbons show observed control/mode and active brake feedback.
-            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#c4a17480':row.controller==='driver'?'#e8d8b6':'#d4ccea';
+            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#c4a17480':row.controller==='driver'?'#e8d8b6':'#eee1b6';
             ctx.fillRect(x(row.t),bottom-5,Math.max(1,x(next.t)-x(row.t)),5);
             if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#c68e9b70';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
         }
@@ -237,7 +230,7 @@ function drawChart(id, series, min, max) {
     drawCursor(ctx,x(state.cursor),top,bottom);ctx.restore();axisTime(ctx,state.winStart,state.winEnd,left,width,h-5,5);
     if(!hasData){ctx.textAlign='center';ctx.fillStyle='#aaa4b3';ctx.fillText('Параметр отсутствует в источнике',left+width/2,top+height/2);}
 }
-const SPEED_COLORS={over:'#bc7485',near:'#cfac75',ok:'#7aad97',none:'#2563eb'};
+const SPEED_COLORS={over:'#bc7485',near:'#cfac75',ok:'#7aad97',none:'#9b864d'};
 const SPEED_GETTERS={wagon:r=>sensorSpeed(r),s1:r=>r.sensor1,s2:r=>r.sensor2,s3:r=>r.sensor3};
 function speedOf(r) { return SPEED_GETTERS[state.speedMode](r); }
 function speedStatus(r) {
@@ -251,7 +244,7 @@ function drawAll() {
     const speeds=state.rows.flatMap(r=>[r.goalSpeed,speedOf(r)]).filter(v=>v!=null);
     const maxSpeed=Math.max(60,Math.ceil(speeds.reduce((a,b)=>Math.max(a,b),0)/20)*20);
     drawChart('speedChart',[{color:SPEED_COLORS.none,get:speedOf,status:true},{color:'#79a9ab',get:r=>r.goalSpeed,dashed:true},{color:'#93939e',get:r=>r.event==='Track'?r.speed:null,points:true}],0,maxSpeed);
-    drawChart('commandChart',[{color:'#8c7bb5',get:r=>r.system},{color:'#c4a174',get:r=>r.driver}],-15,15);
+    drawChart('commandChart',[{color:'#a68b43',get:r=>r.system},{color:'#c4a174',get:r=>r.driver}],-15,15);
     const warns=state.rows.map(r=>r.warn).filter(v=>v!=null);
     const volts=state.rows.map(r=>r.voltage).filter(v=>v!=null);
     drawChart('voltageChart',[{color:'#79a9ab',get:r=>r.voltage}],0,Math.max(200,Math.ceil(volts.reduce((a,b)=>Math.max(a,b),0)/200)*200));

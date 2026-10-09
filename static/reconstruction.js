@@ -8,7 +8,7 @@ window.Reconstruction = (() => {
     const clock=t=>new Date(t+10800000).toISOString().slice(11,23);
     const number=(v,d=1)=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:d});
     const lerp=(a,b,k)=>a+(b-a)*k;
-    const palette={rail:'#5c6370',sleeper:'#c6c5bc',system:'#8c7bb5',driver:'#c4a174',moving:'#79a9ab',crit:'#bc7485',ink:'#263044'};
+    const palette={rail:'#5c6370',sleeper:'#c6c5bc',system:'#a68b43',driver:'#c4a174',moving:'#79a9ab',crit:'#bc7485',ink:'#263044'};
     let data=null,cursor=0,playing=false,animation=null,lastTick=0,request=0,sourceCallback=null,options={},tween=null,scale=6,head=null,lastFrame=-2;
     function index(t=cursor){let lo=0,hi=data.frames.length;while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=t)lo=mid+1;else hi=mid;}return lo-1;}
     const current=()=>data&&index()>=0?data.frames[index()]:null;
