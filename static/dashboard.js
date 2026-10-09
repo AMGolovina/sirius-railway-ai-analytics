@@ -77,12 +77,14 @@ async function navigate(t, episode=null) {
     const request=++windowRequest;
     const data=await api('/api/window',query({start,end}));
     if(request !== windowRequest) return;
+    if(state.selected?.id!==episode?.id){aiState.job=null;++aiState.resultRequest;if(aiState.poll){clearTimeout(aiState.poll);aiState.poll=null;}}
     state.cursor=episode ? Math.max(start,Math.min(clamped,end)) : clamped; state.selected=episode; state.winStart=start; state.winEnd=Math.max(end,start+1); state.rows=data.rows; state.gaps=data.gaps;
     if(episode)state.page=Math.max(0,Math.floor(state.overview.episodes.findIndex(e=>e.id===episode.id)/PAGE_SIZE));
     $('cursorSlider').min=start; $('cursorSlider').max=end; $('cursorSlider').value=state.cursor;
     $('windowTitle').textContent=`Окно ${time(start)}–${time(end)}${episode ? ' · Эпизод №'+(episode.sequence || episode.id) : ''}`;
     renderCursor(); renderAIList();
     updateEpisodeControls();
+    renderAIReport();
     await refreshAIResult();
 }
 function moveCursor(t, playback=false) {
@@ -205,7 +207,7 @@ function drawDetailTimeline() {
     const {ctx,w,h}=context('detailTimeline'),left=150,width=w-left-16;
     const categories=['Brake','Warn','OverSpeed','Gap'];
     categories.forEach((type,i) => { const y=18+i*28;ctx.fillStyle='#123c69';ctx.textAlign='left';ctx.font='13px Helvetica, Arial, sans-serif';ctx.fillText(labels[type],0,y+4);ctx.strokeStyle='#eee2dc';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+width,y);ctx.stroke();
-        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#edc7b7';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
+        if(type === 'Gap' && types().includes(type)) { for(const gap of state.gaps) { const a=domain(Math.max(gap.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(gap.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#f5e1d8';ctx.fillRect(a,y-7,Math.max(1,b-a),14); } }
         else if(types().includes(type)) { for(const row of state.rows) if(row.event===type && row.t>=state.winStart && row.t<=state.winEnd) {ctx.fillStyle=colors[type];ctx.fillRect(domain(row.t,state.winStart,state.winEnd,left,width),y-7,3,14);} }
     });
     if(state.selected) { const e=state.selected,a=domain(Math.max(e.start,state.winStart),state.winStart,state.winEnd,left,width), b=domain(Math.min(e.end,state.winEnd),state.winStart,state.winEnd,left,width);ctx.fillStyle='#123c690c';ctx.fillRect(a,4,Math.max(2,b-a),112);ctx.strokeStyle='#123c69';ctx.setLineDash([3,3]);ctx.strokeRect(a,4,Math.max(2,b-a),112);ctx.setLineDash([]); }
@@ -236,7 +238,7 @@ function drawChart(id, series, min, max) {
             const row=state.rows[i], next=state.rows[i+1];
             if(next.t-row.t>10000)continue;
             // Bottom ribbons show observed control/mode and active brake feedback.
-            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#ac2b6180':row.controller==='driver'?'#edc7b7':'#edc7b7';
+            ctx.fillStyle=/Warn/i.test(row.mode || '')?'#ac2b6180':row.controller==='driver'?'#f5e1d8':'#f5e1d8';
             ctx.fillRect(x(row.t),bottom-5,Math.max(1,x(next.t)-x(row.t)),5);
             if(row.mechanical||row.rail||row.emergency||row.crash){ctx.fillStyle='#ac2b6170';ctx.fillRect(x(row.t),bottom-11,Math.max(1,x(next.t)-x(row.t)),5);}
         }
@@ -308,7 +310,21 @@ async function checkAI() {
     } catch(error) {aiState.ready=false;$('aiConnection').textContent=error.message;}
     finally {$('checkAI').disabled=false;updateAIButtons();}
 }
+function renderEpisodeChronicle() {
+    const target=$('episodeChronicle'), job=aiState.job;
+    if(!state.selected){target.innerHTML='<p class="muted">Выберите эпизод для просмотра хроники.</p>';return;}
+    const report=job?.report;
+    const observations=report?.observations?.length ? report.observations : (report?.parts || []).flatMap(part=>part.observations || []);
+    if(observations?.length){
+        const stamp=text=>escapeHtml(text).replace(/\d{2}:\d{2}:\d{2}(?:–\d{2}:\d{2}:\d{2})?/g,m=>`<b class="ai-stamp">${m}</b>`);
+        target.innerHTML='<p class="ai-chronicle">'+observations.map(item=>`<button type="button" class="ai-moment" data-time="${Number(item.time_ms)}" title="Перейти к моменту на графиках">${stamp(item.text)}</button>`).join('; ')+'</p>';
+        return;
+    }
+    const message=job?.empty?'В этом эпизоде нет записей.':job?.status==='error'?'Не удалось сформировать хронику. Повторите ИИ-разбор.':['queued','running'].includes(job?.status)?'Хроника формируется…':'Откройте ИИ-разбор, чтобы сформировать хронику эпизода.';
+    target.innerHTML=`<p class="muted">${message}</p>`;
+}
 function renderAIReport() {
+    renderEpisodeChronicle();
     const job=aiState.job;
     updateAIButtons();
     if(!state.selected){$('aiReport').innerHTML='<p class="muted">Выберите эпизод по шкале или в списке для ИИ-разбора.</p>';return;}
@@ -324,9 +340,7 @@ function renderAIReport() {
         // Time stamps are highlighted; fact ids stay in JSON export only.
         const stamp=text=>escapeHtml(text).replace(/\d{2}:\d{2}:\d{2}(?:–\d{2}:\d{2}:\d{2})?/g,m=>`<b class="ai-stamp">${m}</b>`);
         function content(part){
-            let text='<div class="ai-block"><div class="ai-block-title">Хроника эпизода</div><p class="ai-chronicle">';
-            text+=(part.observations || []).map(item=>`<span class="ai-moment" role="button" tabindex="0" data-time="${item.time_ms}" data-record="${item.source_row_id}" title="Показать момент на графиках">${stamp(item.text)}</span>`).join('; ');
-            text+='.</p></div>';
+            let text='';
             text+='<details class="ai-detail"><summary>Получить подробный анализ</summary>';
             for(const section of part.sections || [])text+=`<div class="ai-section"><div class="ai-question"><span class="ai-num">${section.n}</span>${escapeHtml(names[section.n-1])}</div><ul>${section.statements.map(item=>`<li>${stamp(item.text)}</li>`).join('')}</ul></div>`;
             text+='</details>';
@@ -406,6 +420,7 @@ async function init() {
     $('episodeReplay').addEventListener('click',()=>{stopEpisodePlayback();if(state.selected)moveCursor(state.winStart);});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEpisodePlayback();});
     $('episodeSelect').addEventListener('change',safely(()=>openEpisode(state.overview.episodes.find(e=>String(e.id)===$('episodeSelect').value))));
+    $('episodeChronicle').addEventListener('click',event=>{const moment=event.target.closest('button[data-time]');if(moment)moveCursor(Number(moment.dataset.time));});
     $('checkAI').addEventListener('click',safely(checkAI));
     $('generateAI').addEventListener('click',safely(generateAI));
     $('downloadAIInput').addEventListener('click',()=>{if(state.selected){const a=document.createElement('a');a.href='/api/ai/input?'+query({episode:state.selected.id});a.download='episode-input.csv';a.click();}});
