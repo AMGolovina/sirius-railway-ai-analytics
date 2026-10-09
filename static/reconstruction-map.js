@@ -148,7 +148,7 @@ window.ReconstructionMap = (() => {
             for(const feature of visible){
                 const f=feature.get('object'),name=f.tags.name || (f.kind==='building'?f.tags['addr:housenumber']:null);if(!name || labels.length>=14)continue;
                 const p=toScreen(f.center);ctx.font='11px Helvetica, Arial';const width=ctx.measureText(name).width+12;
-                if(p[0]<12 || p[0]+width>w-12 || p[1]<115 || p[1]>h-55 || (Math.abs(p[0]-w/2)<50 && Math.abs(p[1]-h*.68)<55))continue;
+                if(p[0]<12 || p[0]+width>w-12 || p[1]<45 || p[1]>h-55 || (Math.abs(p[0]-w/2)<50 && Math.abs(p[1]-h*.68)<55))continue;
                 const box=[p[0]-4,p[1]-11,p[0]+width,p[1]+5];if(labels.some(b=>box[0]<b[2]&&box[2]>b[0]&&box[1]<b[3]&&box[3]>b[1]))continue;
                 labels.push(box);
                 renderer.setStyle(new ol.style.Style({text:new ol.style.Text({text:name,font:'11px Helvetica, Arial',textAlign:'left',offsetY:-3,fill:fill(colors.label),stroke:stroke('#ffffffdd',3)})}));
