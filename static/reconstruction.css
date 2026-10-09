@@ -21,3 +21,12 @@
 @media(min-width:1001px){.recon-workspace{grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:18px}.recon-inspector{max-height:calc(95vh - 170px)}}
 @media(min-width:761px) and (max-width:1000px){.recon-workspace{grid-template-columns:minmax(0,1fr) 290px}.recon-scene canvas{height:clamp(360px,50vh,580px)}}
 @media(max-width:760px){.reconstruction-modal{width:98vw}.recon-livebar{padding:13px 14px;gap:12px 24px}.recon-live-metric strong{font-size:22px}.recon-live-status{font-size:10px;padding:6px 8px}.recon-scene canvas{height:clamp(360px,55vh,520px)}}
+
+/* Правая колонка занимает общую высоту карты и шкалы событий. */
+@media(min-width:761px){
+.recon-workspace{align-items:stretch}.recon-inspector{align-self:stretch;contain:size;min-height:0;max-height:none;display:flex;flex-direction:column;overflow:auto}
+.recon-inspector>.recon-section-heading,.recon-inspector>#reconstructionTelemetry{flex-shrink:0}
+.recon-inspector>.reconstruction-events{display:flex;flex-direction:column;flex:1 1 auto;min-height:100px;max-height:none;overflow:hidden}
+.reconstruction-events>.recon-section-heading{flex-shrink:0}.reconstruction-events #reconstructionEvents{flex:1;min-height:0;max-height:none;overflow:auto;scrollbar-width:thin}
+}
+@media(max-width:760px){.recon-inspector{contain:none;max-height:none}}
