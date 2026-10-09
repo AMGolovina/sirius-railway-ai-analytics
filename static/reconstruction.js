@@ -8,7 +8,7 @@ window.Reconstruction = (() => {
     const clock=t=>new Date(t+10800000).toISOString().slice(11,23);
     const number=(v,d=1)=>v==null?'—':Number(v).toLocaleString('ru-RU',{maximumFractionDigits:d});
     const lerp=(a,b,k)=>a+(b-a)*k;
-    const palette={rail:'#5c6370',sleeper:'#c6c5bc',system:'#6056bd',driver:'#d08a2e',moving:'#2b93a6',crit:'#c8504b',ink:'#263044'};
+    const palette={rail:'#5c6370',sleeper:'#c6c5bc',system:'#8c7bb5',driver:'#c4a174',moving:'#79a9ab',crit:'#bc7485',ink:'#263044'};
     let data=null,cursor=0,playing=false,animation=null,lastTick=0,request=0,sourceCallback=null,options={},tween=null,scale=6,head=null,lastFrame=-2;
     function index(t=cursor){let lo=0,hi=data.frames.length;while(lo<hi){const mid=(lo+hi)>>>1;if(data.frames[mid].t<=t)lo=mid+1;else hi=mid;}return lo-1;}
     const current=()=>data&&index()>=0?data.frames[index()]:null;
@@ -61,7 +61,7 @@ window.Reconstruction = (() => {
         line(low,high,-.75,palette.rail,2);line(low,high,.75,palette.rail,2);
         data.moments.forEach((m,i)=>{const f=data.frames[index(m.t)];if(!f||f.path_segment==null||f.path_segment!==frame.path_segment)return;const p=to(f.s);if(p[1]<90||p[1]>h-30||p[0]<20||p[0]>w-20)return;ctx.strokeStyle=palette.system;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(...p);ctx.lineTo(p[0]-28,p[1]);ctx.stroke();ctx.beginPath();ctx.arc(p[0]-28,p[1],10,0,Math.PI*2);ctx.fillStyle=m.t<=cursor?palette.system:'#fff';ctx.fill();ctx.stroke();ctx.fillStyle=m.t<=cursor?'#fff':palette.system;ctx.textAlign='center';ctx.fillText(i+1,p[0]-28,p[1]+4);ctx.textAlign='left';});
         const danger=frame.reactions.danger,ahead=Math.max(8,Math.min(45,(frame.speed??0)/3.6*3,Math.max(8,(h*.68-110)/scale-15)));
-        if(danger>0){ctx.fillStyle=danger===2?'#c8504b28':'#e8b63030';ctx.beginPath();[bodyTo(15,-1.6),bodyTo(15,1.6),bodyTo(15+ahead,5),bodyTo(15+ahead,-5)].forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fill();}
+        if(danger>0){ctx.fillStyle=danger===2?'#bc748528':'#e8b63030';ctx.beginPath();[bodyTo(15,-1.6),bodyTo(15,1.6),bodyTo(15+ahead,5),bodyTo(15+ahead,-5)].forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fill();}
         const object=frame.object_type;
         if(danger>0&&['Ped','Pedestrian','Vehicle','Car','Tram'].includes(object)){
             const p=bodyTo(15+ahead,object==='Ped'||object==='Pedestrian'?2.2:3.2);ctx.save();ctx.translate(...p);ctx.strokeStyle=palette.ink;ctx.lineWidth=2;
